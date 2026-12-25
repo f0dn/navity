@@ -4,9 +4,9 @@ import sys
 
 import yt_dlp
 
-from youtubemetadata.models import PlaylistResolution
-from youtubemetadata.paths import RAW_DIR, find_cover
-from youtubemetadata.services import is_music_video
+from navity.models import PlaylistResolution
+from navity.paths import RAW_DIR, find_cover
+from navity.services import is_music_video
 
 
 def _yt_dlp_options() -> dict:
@@ -17,7 +17,7 @@ def _yt_dlp_options() -> dict:
     """
     original_argv = sys.argv
     try:
-        sys.argv = [original_argv[0] if original_argv else "youtubemetadata"]
+        sys.argv = [original_argv[0] if original_argv else "navity"]
         _parser, _opts, _urls, ydl_opts = yt_dlp.parse_options(None)
     finally:
         sys.argv = original_argv

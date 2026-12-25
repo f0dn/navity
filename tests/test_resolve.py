@@ -1,7 +1,7 @@
 """Phase 1 — resolve a playlist into album-backed song metadata."""
 
-from youtubemetadata.models import Album, CreditSection, Playlist, SongCredits, Track
-from youtubemetadata.phases import resolve as resolve_phase
+from navity.models import Album, CreditSection, Playlist, SongCredits, Track
+from navity.phases import resolve as resolve_phase
 
 
 class FakeService:

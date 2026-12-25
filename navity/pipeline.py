@@ -7,7 +7,7 @@ Phases:
     library   — write the resolved tracks into a Navidrome-compatible library
 
 Usage:
-    python -m youtubemetadata.pipeline <youtube_url> <library_path>
+    python -m navity.pipeline <youtube_url> <library_path>
 
 ``<youtube_url>`` can be any YouTube url: a playlist, an album or a single song. A song
 resolves to the album it belongs to (the whole album is then saved, like a playlist would).
@@ -15,12 +15,12 @@ resolves to the album it belongs to (the whole album is then saved, like a playl
 
 import argparse
 
-from youtubemetadata.phases import download, library, lyrics, resolve
+from navity.phases import download, library, lyrics, resolve
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="youtubemetadata",
+        prog="navity",
         description="Include proper song metadata in YouTube Music.",
     )
     parser.add_argument("url", help="YouTube playlist, album or song URL")

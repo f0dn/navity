@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from youtubemetadata import cache
+from navity import cache
 
 
 def test_load_raw_returns_none_when_missing(tmp_path: Path) -> None:

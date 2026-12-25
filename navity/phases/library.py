@@ -10,8 +10,8 @@ from PIL import Image
 from mutagen import File as MutagenFile
 from mutagen.mp4 import MP4 as MP4Tag, MP4Cover
 
-from youtubemetadata.models import PlaylistResolution, TrackEntry
-from youtubemetadata.paths import RAW_DIR, find_cover
+from navity.models import PlaylistResolution, TrackEntry
+from navity.paths import RAW_DIR, find_cover
 
 
 def _folder(name: str | None) -> str:

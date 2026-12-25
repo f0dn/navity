@@ -5,8 +5,8 @@ from unittest.mock import MagicMock, patch
 
 from PIL import Image
 
-from youtubemetadata.models import PlaylistResolution, TrackEntry
-from youtubemetadata.phases import library as library_phase
+from navity.models import PlaylistResolution, TrackEntry
+from navity.phases import library as library_phase
 
 
 def _resolution() -> PlaylistResolution:
@@ -39,8 +39,8 @@ def test_phase_library_copies_audio_and_writes_tags(tmp_path: Path) -> None:
     audio.write_bytes(b"fake-audio")
 
     with (
-        patch("youtubemetadata.phases.library.RAW_DIR", raw_root),
-        patch("youtubemetadata.phases.library.MutagenFile") as mock_mutagen,
+        patch("navity.phases.library.RAW_DIR", raw_root),
+        patch("navity.phases.library.MutagenFile") as mock_mutagen,
     ):
         mock_mutagen.return_value = MagicMock()
         result = library_phase.phase_library(_resolution(), lib)
@@ -58,8 +58,8 @@ def test_phase_library_does_not_clear_existing_library(tmp_path: Path) -> None:
     (lib / "keep.m4a").write_bytes(b"keep")
 
     with (
-        patch("youtubemetadata.phases.library.RAW_DIR", tmp_path / "raw"),
-        patch("youtubemetadata.phases.library.MutagenFile") as mock_mutagen,
+        patch("navity.phases.library.RAW_DIR", tmp_path / "raw"),
+        patch("navity.phases.library.MutagenFile") as mock_mutagen,
     ):
         mock_mutagen.return_value = MagicMock()
         result = library_phase.phase_library(_resolution(), lib)
@@ -74,8 +74,8 @@ def test_phase_library_skips_unavailable_tracks(tmp_path: Path) -> None:
     lib = tmp_path / "library"
 
     with (
-        patch("youtubemetadata.phases.library.RAW_DIR", tmp_path / "raw"),
-        patch("youtubemetadata.phases.library.MutagenFile") as mock_mutagen,
+        patch("navity.phases.library.RAW_DIR", tmp_path / "raw"),
+        patch("navity.phases.library.MutagenFile") as mock_mutagen,
     ):
         mock_mutagen.return_value = MagicMock()
         result = library_phase.phase_library(resolution, lib)
@@ -92,8 +92,8 @@ def test_phase_library_skips_unresolved_music_videos(tmp_path: Path) -> None:
     lib = tmp_path / "library"
 
     with (
-        patch("youtubemetadata.phases.library.RAW_DIR", tmp_path / "raw"),
-        patch("youtubemetadata.phases.library.MutagenFile") as mock_mutagen,
+        patch("navity.phases.library.RAW_DIR", tmp_path / "raw"),
+        patch("navity.phases.library.MutagenFile") as mock_mutagen,
     ):
         mock_mutagen.return_value = MagicMock()
         result = library_phase.phase_library(resolution, lib)
@@ -112,8 +112,8 @@ def test_phase_library_includes_album_version_in_path(tmp_path: Path) -> None:
     audio.write_bytes(b"fake-audio")
 
     with (
-        patch("youtubemetadata.phases.library.RAW_DIR", raw_root),
-        patch("youtubemetadata.phases.library.MutagenFile") as mock_mutagen,
+        patch("navity.phases.library.RAW_DIR", raw_root),
+        patch("navity.phases.library.MutagenFile") as mock_mutagen,
     ):
         mock_mutagen.return_value = MagicMock()
         result = library_phase.phase_library(resolution, lib)
@@ -166,8 +166,8 @@ def test_phase_library_disambiguates_same_named_albums_by_album_id(tmp_path: Pat
     )
 
     with (
-        patch("youtubemetadata.phases.library.RAW_DIR", raw_root),
-        patch("youtubemetadata.phases.library.MutagenFile") as mock_mutagen,
+        patch("navity.phases.library.RAW_DIR", raw_root),
+        patch("navity.phases.library.MutagenFile") as mock_mutagen,
     ):
         mock_mutagen.return_value = MagicMock()
         library_phase.phase_library(resolution, lib)
@@ -184,8 +184,8 @@ def test_write_tags_sets_navidrome_tags(tmp_path: Path) -> None:
     tag.tags = MagicMock()
 
     with (
-        patch("youtubemetadata.phases.library.MutagenFile", return_value=tag),
-        patch("youtubemetadata.phases.library.MP4Tag", fake_mp4_class),
+        patch("navity.phases.library.MutagenFile", return_value=tag),
+        patch("navity.phases.library.MP4Tag", fake_mp4_class),
     ):
         ok = library_phase._write_tags(
             tmp_path / "song.m4a",
@@ -282,9 +282,9 @@ def test_phase_library_embeds_non_webp_cover(tmp_path: Path) -> None:
     tag.tags = MagicMock()
 
     with (
-        patch("youtubemetadata.phases.library.RAW_DIR", raw_root),
-        patch("youtubemetadata.phases.library.MutagenFile", return_value=tag),
-        patch("youtubemetadata.phases.library.MP4Tag", fake_mp4_class),
+        patch("navity.phases.library.RAW_DIR", raw_root),
+        patch("navity.phases.library.MutagenFile", return_value=tag),
+        patch("navity.phases.library.MP4Tag", fake_mp4_class),
     ):
         library_phase.phase_library(_resolution(), lib)
 
@@ -302,8 +302,8 @@ def test_embed_cover_writes_apic(tmp_path: Path) -> None:
     tag.tags = MagicMock()
 
     with (
-        patch("youtubemetadata.phases.library.MutagenFile", return_value=tag),
-        patch("youtubemetadata.phases.library.MP4Tag", fake_mp4_class),
+        patch("navity.phases.library.MutagenFile", return_value=tag),
+        patch("navity.phases.library.MP4Tag", fake_mp4_class),
     ):
         ok = library_phase._embed_cover(audio, cover)
 

@@ -3,8 +3,8 @@
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from youtubemetadata.models import PlaylistResolution, TrackEntry
-from youtubemetadata.phases import download as download_phase
+from navity.models import PlaylistResolution, TrackEntry
+from navity.phases import download as download_phase
 
 
 def _resolution() -> PlaylistResolution:
@@ -27,9 +27,9 @@ def test_download_uses_yt_dlp_python_api(tmp_path: Path) -> None:
         "noplaylist": True,
     }
     with (
-        patch("youtubemetadata.phases.download.RAW_DIR", raw_dir),
-        patch("youtubemetadata.phases.download.yt_dlp.parse_options") as mock_parse,
-        patch("youtubemetadata.phases.download.yt_dlp.YoutubeDL") as mock_ydl,
+        patch("navity.phases.download.RAW_DIR", raw_dir),
+        patch("navity.phases.download.yt_dlp.parse_options") as mock_parse,
+        patch("navity.phases.download.yt_dlp.YoutubeDL") as mock_ydl,
     ):
         mock_parse.return_value = (MagicMock(), MagicMock(), [], ydl_opts)
         instance = MagicMock()
@@ -63,9 +63,9 @@ def test_download_skips_when_audio_and_cover_exist(tmp_path: Path) -> None:
     (track_dir / "audio.jpg").write_bytes(b"cover")
 
     with (
-        patch("youtubemetadata.phases.download.RAW_DIR", raw_dir),
-        patch("youtubemetadata.phases.download.yt_dlp.parse_options") as mock_parse,
-        patch("youtubemetadata.phases.download.yt_dlp.YoutubeDL") as mock_ydl,
+        patch("navity.phases.download.RAW_DIR", raw_dir),
+        patch("navity.phases.download.yt_dlp.parse_options") as mock_parse,
+        patch("navity.phases.download.yt_dlp.YoutubeDL") as mock_ydl,
     ):
         mock_parse.return_value = (MagicMock(), MagicMock(), [], {})
         download_phase.phase_download(_resolution())

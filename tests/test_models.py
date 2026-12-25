@@ -1,6 +1,6 @@
 """Typed models for YouTube Music metadata (pydantic)."""
 
-from youtubemetadata.models import (
+from navity.models import (
     AlbumRef,
     PlaylistResolution,
     SongCredits,

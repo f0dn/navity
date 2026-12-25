@@ -1,4 +1,4 @@
-# YouTube Metadata Enhancer
+# Navity
 
 Include proper song metadata in YouTube Music.
 
@@ -8,7 +8,7 @@ Resolve a playlist, fetch lyrics and download tagged audio into a
 [Navidrome](https://navidrome.org) music library:
 
 ```bash
-python -m youtubemetadata.pipeline <youtube_url> <library_path>
+python -m navity.pipeline <youtube_url> <library_path>
 ```
 
 Any YouTube url works: a playlist, an album or a single song. A song resolves to the
@@ -17,7 +17,7 @@ album it belongs to and the whole album is then saved.
 For example:
 
 ```bash
-python -m youtubemetadata.pipeline "https://music.youtube.com/playlist?list=PLGuOJ7hPNiJA" /path/to/navidrome/library
+python -m navity.pipeline "https://music.youtube.com/playlist?list=PLGuOJ7hPNiJA" /path/to/navidrome/library
 ```
 
 The CLI runs the full flow:
@@ -32,5 +32,5 @@ The CLI runs the full flow:
    special characters; album folders carry the YouTube album id so same-named album
    versions stay separate)
 
-Raw YouTube Music metadata responses are cached under `$XDG_CACHE_HOME/youtubemetadata`
-(or `~/.cache/youtubemetadata`).
+Raw YouTube Music metadata responses are cached under `$XDG_CACHE_HOME/navity`
+(or `~/.cache/navity`).

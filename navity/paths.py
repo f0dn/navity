@@ -3,9 +3,9 @@
 import os
 from pathlib import Path
 
-# XDG cache home ($XDG_CACHE_HOME, defaulting to ~/.cache), with a `youtubemetadata`
+# XDG cache home ($XDG_CACHE_HOME, defaulting to ~/.cache), with a `navity`
 # subdirectory holding all of our artifacts.
-CACHE_ROOT = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "youtubemetadata"
+CACHE_ROOT = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "navity"
 
 RAW_DIR = CACHE_ROOT / "raw"
 METADATA_DIR = CACHE_ROOT / "metadata"

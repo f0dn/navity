@@ -6,7 +6,7 @@ import time
 from ytmusicapi import YTMusic
 from ytmusicapi.models.content.enums import VideoType
 
-from youtubemetadata.cache import (
+from navity.cache import (
     load_album,
     load_audio_playlist,
     load_song,
@@ -14,7 +14,7 @@ from youtubemetadata.cache import (
     save_audio_playlist,
     save_song,
 )
-from youtubemetadata.models import Album, Playlist, SongCredits, SongPlayback, Track
+from navity.models import Album, Playlist, SongCredits, SongPlayback, Track
 
 MUSIC_VIDEO_TYPE_OMV = VideoType.OMV.value
 MUSIC_VIDEO_TYPE_UGC = VideoType.UGC.value

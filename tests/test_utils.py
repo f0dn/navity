@@ -1,8 +1,8 @@
-"""Tests for YouTubeMetadata URL / playlist-id utilities."""
+"""Tests for navity URL / playlist-id utilities."""
 
 import pytest
 
-from youtubemetadata.utils import extract_playlist_id, extract_video_id
+from navity.utils import extract_playlist_id, extract_video_id
 
 
 def test_extract_playlist_id_from_query_param() -> None:

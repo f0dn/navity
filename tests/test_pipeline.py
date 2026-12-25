@@ -2,7 +2,7 @@
 
 from unittest.mock import MagicMock, patch
 
-from youtubemetadata.pipeline import build_parser, run
+from navity.pipeline import build_parser, run
 
 
 def test_parser_accepts_any_youtube_url_and_library() -> None:
@@ -15,12 +15,10 @@ def test_parser_accepts_any_youtube_url_and_library() -> None:
 def test_run_resolves_lyrics_downloads_and_writes_library() -> None:
     resolution = MagicMock()
     with (
-        patch(
-            "youtubemetadata.pipeline.resolve.phase_resolve", return_value=resolution
-        ) as mock_resolve,
-        patch("youtubemetadata.pipeline.lyrics.phase_lyrics") as mock_lyrics,
-        patch("youtubemetadata.pipeline.download.phase_download") as mock_download,
-        patch("youtubemetadata.pipeline.library.phase_library") as mock_library,
+        patch("navity.pipeline.resolve.phase_resolve", return_value=resolution) as mock_resolve,
+        patch("navity.pipeline.lyrics.phase_lyrics") as mock_lyrics,
+        patch("navity.pipeline.download.phase_download") as mock_download,
+        patch("navity.pipeline.library.phase_library") as mock_library,
     ):
         run(["https://www.youtube.com/playlist?list=PLabc", "/tmp/navidrome-library"])
 

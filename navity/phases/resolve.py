@@ -3,7 +3,7 @@
 import re
 from urllib.parse import urlparse
 
-from youtubemetadata.models import (
+from navity.models import (
     Album,
     AlbumRef,
     PlaylistResolution,
@@ -11,8 +11,8 @@ from youtubemetadata.models import (
     Track,
     TrackEntry,
 )
-from youtubemetadata.services import YouTubeMusicService, is_music_video
-from youtubemetadata.utils import extract_playlist_id, extract_video_id
+from navity.services import YouTubeMusicService, is_music_video
+from navity.utils import extract_playlist_id, extract_video_id
 
 
 def _normalize_title(title: str | None) -> str:

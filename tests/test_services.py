@@ -2,8 +2,8 @@
 
 from unittest.mock import patch
 
-from youtubemetadata.models import Album, SongPlayback, Track
-from youtubemetadata.services import YouTubeMusicService, is_music_video
+from navity.models import Album, SongPlayback, Track
+from navity.services import YouTubeMusicService, is_music_video
 
 
 def _song_playback(channel_id: str | None) -> SongPlayback:

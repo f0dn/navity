@@ -8,7 +8,7 @@ is kept in memory only and never persisted here.
 import json
 from pathlib import Path
 
-from youtubemetadata.paths import ALBUM_DIR, AUDIOPLAYLIST_DIR, SONG_DIR
+from navity.paths import ALBUM_DIR, AUDIOPLAYLIST_DIR, SONG_DIR
 
 
 def load_raw(path: Path) -> dict | None:

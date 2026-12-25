@@ -1,7 +1,7 @@
 """Phase 2 — fetch lyrics for the resolved tracks."""
 
-from youtubemetadata.models import PlaylistResolution
-from youtubemetadata.services import YouTubeMusicService
+from navity.models import PlaylistResolution
+from navity.services import YouTubeMusicService
 
 
 def phase_lyrics(

@@ -2,8 +2,8 @@
 
 from types import SimpleNamespace
 
-from youtubemetadata.models import PlaylistResolution, TrackEntry
-from youtubemetadata.phases import lyrics as lyrics_phase
+from navity.models import PlaylistResolution, TrackEntry
+from navity.phases import lyrics as lyrics_phase
 
 
 def _resolution() -> PlaylistResolution:

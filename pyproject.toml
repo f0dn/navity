@@ -1,5 +1,5 @@
 [project]
-name = "youtubemetadata"
+name = "navity"
 version = "0.1.0"
 description = "include proper song metadata in youtube music"
 readme = "README.md"
