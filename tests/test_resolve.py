@@ -482,3 +482,217 @@ def test_resolve_skips_duplicate_when_music_video_maps_to_resolved_audio() -> No
     video_ids = [t.videoId for t in resolution.tracks]
     assert video_ids.count("atv3") == 1
     assert set(video_ids) == {"esom", "atv3"}
+
+
+def test_normalize_title_handles_empty() -> None:
+    assert resolve_phase._normalize_title(None) == ""
+    assert resolve_phase._normalize_title("") == ""
+    assert resolve_phase._normalize_title("  Hello, World! ") == "helloworld"
+
+
+def test_resolve_offsets_zero_based_track_numbers() -> None:
+    class ZeroBasedService(TwoAlbumService):
+        def get_album(self, album_id: str):
+            album = super().get_album(album_id)
+            if album is None:
+                return None
+            tracks = [t.model_copy(update={"trackNumber": i}) for i, t in enumerate(album.tracks)]
+            return album.model_copy(update={"tracks": tracks})
+
+    resolution = resolve_phase.phase_resolve(
+        "https://www.youtube.com/playlist?list=PLabc", service=ZeroBasedService()
+    )
+    saved = {t.videoId: t for t in resolution.tracks}
+    assert saved["s1"].trackNumber == 1
+    assert saved["s1b"].trackNumber == 2
+    assert saved["s2"].trackNumber == 1
+    assert saved["s2b"].trackNumber == 2
+
+
+def test_resolve_matches_track_number_by_normalized_title() -> None:
+    class TitleOnlyService(TwoAlbumService):
+        def get_album(self, album_id: str):
+            album = super().get_album(album_id)
+            if album is None:
+                return None
+            tracks = list(album.tracks)
+            tracks[1] = tracks[1].model_copy(update={"title": "A Different Song"})
+            return album.model_copy(update={"tracks": tracks})
+
+        def get_album_audio_tracks(self, album) -> list:
+            # Audio playlist gives a different video id than the album's track list
+            return [
+                t.model_copy(update={"videoId": f"{t.videoId}-audio", "trackNumber": None})
+                for t in (album.tracks or [])
+            ]
+
+    resolution = resolve_phase.phase_resolve(
+        "https://www.youtube.com/playlist?list=PLabc", service=TitleOnlyService()
+    )
+    saved = {t.videoId: t for t in resolution.tracks}
+    assert saved["s1-audio"].trackNumber == 1
+    assert saved["s1b-audio"].trackNumber == 2
+    assert saved["s1-audio"].album == "Album A"
+
+
+def test_resolve_keeps_full_metadata_fields() -> None:
+    resolution = resolve_phase.phase_resolve(
+        "https://www.youtube.com/playlist?list=PLabc", service=TwoAlbumService()
+    )
+    entry = resolution.tracks[0]
+    assert entry.albumDescription is None
+    assert entry.year == "2020"
+    assert entry.duration == "3:00"
+    assert entry.durationSeconds == 180
+    assert entry.isExplicit is False
+    assert entry.isAvailable is True
+    assert entry.videoType == "MUSIC_VIDEO_TYPE_ATV"
+    assert entry.albumArtist == ["Artist A"]
+    assert entry.creditsBrowseId == "MPTCs1"
+
+
+def test_resolve_preserves_unavailable_tracks() -> None:
+    class UnavailableService(TwoAlbumService):
+        def get_album_audio_tracks(self, album) -> list:
+            tracks = super().get_album_audio_tracks(album)
+            return [tracks[0].model_copy(update={"isAvailable": False})]
+
+    resolution = resolve_phase.phase_resolve(
+        "https://www.youtube.com/playlist?list=PLabc", service=UnavailableService()
+    )
+    assert len(resolution.tracks) == 2
+    assert resolution.tracks[0].isAvailable is False
+
+
+def test_resolve_bare_video_id_without_album_resolves_directly() -> None:
+    class BareService:
+        def get_song_album(self, video_id: str):
+            return None
+
+        def get_song(self, song_id: str):
+            return None
+
+        def get_music_video_audio(self, video_id: str, omv_title=None, omv_artist=None):
+            return None
+
+    resolution = resolve_phase.phase_resolve(
+        "https://www.youtube.com/watch?v=abc12345678", service=BareService()
+    )
+    assert len(resolution.tracks) == 1
+    entry = resolution.tracks[0]
+    assert entry.videoId == "abc12345678"
+    assert entry.title == "abc12345678"
+
+
+def test_resolve_handles_album_fetch_and_audio_playlist_errors() -> None:
+    class FailingService(FakeService):
+        def get_album(self, album_id: str):
+            if album_id == "MPREb_123":
+                raise RuntimeError("album boom")
+            return super().get_album(album_id)
+
+    resolution = resolve_phase.phase_resolve(
+        "https://www.youtube.com/playlist?list=PLabc", service=FailingService()
+    )
+    assert {t.videoId for t in resolution.tracks} == {"esom", "atv3"}
+
+
+def test_resolve_falls_back_when_audio_playlist_fetch_fails() -> None:
+    class AudioFailService(TwoAlbumService):
+        def get_album_audio_tracks(self, album) -> list:
+            if album and album.audioPlaylistId:
+                raise RuntimeError("audio boom")
+            return super().get_album_audio_tracks(album)
+
+    resolution = resolve_phase.phase_resolve(
+        "https://www.youtube.com/playlist?list=PLabc", service=AudioFailService()
+    )
+    assert len(resolution.tracks) == 4
+
+
+def test_resolve_continues_when_song_credits_fail() -> None:
+    class CreditsFailService(TwoAlbumService):
+        def get_song(self, song_id: str):
+            raise RuntimeError("credits boom")
+
+    resolution = resolve_phase.phase_resolve(
+        "https://www.youtube.com/playlist?list=PLabc", service=CreditsFailService()
+    )
+    assert len(resolution.tracks) == 4
+    assert resolution.tracks[0].writtenBy == []
+    assert resolution.tracks[0].producedBy == []
+
+
+def test_resolve_dedupes_playlist_track_already_in_album() -> None:
+    resolution = resolve_phase.phase_resolve(
+        "https://www.youtube.com/playlist?list=PLabc", service=TwoAlbumService()
+    )
+    video_ids = [t.videoId for t in resolution.tracks]
+    assert len(video_ids) == len(set(video_ids))
+
+
+def test_resolve_album_url_fetch_error_raises_resolve_error() -> None:
+    import pytest
+
+    from navity.errors import ResolveError
+
+    class AlbumFailService(FakeService):
+        def get_album(self, album_id: str):
+            raise RuntimeError("boom")
+
+    with pytest.raises(ResolveError, match="Could not fetch album MPREb_123"):
+        resolve_phase.phase_resolve(
+            "https://music.youtube.com/browse/MPREb_123", service=AlbumFailService()
+        )
+
+
+def test_resolve_invalid_url_raises_invalid_input() -> None:
+    import pytest
+
+    from navity.errors import InvalidInputError
+
+    class UnusedService:
+        pass
+
+    with pytest.raises(InvalidInputError, match="Could not understand YouTube URL"):
+        resolve_phase.phase_resolve("https://example.com/not-youtube", service=UnusedService())
+
+
+def test_resolve_playlist_fetch_error_raises_resolve_error() -> None:
+    import pytest
+
+    from navity.errors import ResolveError
+
+    class PlaylistFailService:
+        def get_playlist(self, playlist_id: str):
+            raise RuntimeError("network down")
+
+    with pytest.raises(ResolveError, match="Could not fetch playlist PLabc"):
+        resolve_phase.phase_resolve(
+            "https://www.youtube.com/playlist?list=PLabc",
+            service=PlaylistFailService(),
+        )
+
+
+def test_resolve_matches_second_album_track_number_by_title() -> None:
+    class TitleOnlyService(TwoAlbumService):
+        def get_album(self, album_id: str):
+            album = super().get_album(album_id)
+            if album is None:
+                return None
+            tracks = list(album.tracks)
+            tracks[0] = tracks[0].model_copy(update={"title": "Intro"})
+            return album.model_copy(update={"tracks": tracks})
+
+        def get_album_audio_tracks(self, album) -> list:
+            return [
+                t.model_copy(update={"videoId": f"{t.videoId}-audio", "trackNumber": None})
+                for t in (album.tracks or [])
+            ]
+
+    resolution = resolve_phase.phase_resolve(
+        "https://www.youtube.com/playlist?list=PLabc", service=TitleOnlyService()
+    )
+    saved = {t.videoId: t for t in resolution.tracks}
+    assert saved["s1-audio"].trackNumber == 1
+    assert saved["s1b-audio"].trackNumber == 2

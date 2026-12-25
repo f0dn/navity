@@ -1,14 +1,26 @@
-"""Storage locations for cached / downloaded / generated YouTube Music metadata."""
+"""Storage locations for cached / downloaded / generated YouTube Music metadata.
+
+The cache lives in the platform-appropriate user cache directory (via ``platformdirs``)
+and is versioned so future layout changes can migrate older caches forward.
+"""
 
 import os
 from pathlib import Path
 
-# XDG cache home ($XDG_CACHE_HOME, defaulting to ~/.cache), with a `navity`
-# subdirectory holding all of our artifacts.
-CACHE_ROOT = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "navity"
+from platformdirs import user_cache_dir
 
-RAW_DIR = CACHE_ROOT / "raw"
-METADATA_DIR = CACHE_ROOT / "metadata"
+CACHE_SCHEMA_VERSION = 2
+CACHE_VERSION_FILE = "version"
+
+# platformdirs uses $XDG_CACHE_HOME on Linux, ~/Library/Caches on macOS, ...
+CACHE_ROOT = Path(user_cache_dir("navity"))
+CACHE_DIR = CACHE_ROOT / f"v{CACHE_SCHEMA_VERSION}"
+
+# Pre-platformdirs versions always used the XDG-style location, even on macOS/Windows.
+LEGACY_CACHE_ROOT = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "navity"
+
+RAW_DIR = CACHE_DIR / "raw"
+METADATA_DIR = CACHE_DIR / "metadata"
 ALBUM_DIR = METADATA_DIR / "albums"
 SONG_DIR = METADATA_DIR / "songs"
 AUDIOPLAYLIST_DIR = METADATA_DIR / "audioplaylists"

@@ -1,12 +1,17 @@
 """Phase 3 — download audio via yt-dlp for the resolved tracks."""
 
+import logging
 import sys
 
 import yt_dlp
 
-from navity.models import PlaylistResolution
+from navity.errors import DownloadError
+from navity.keys import cache_key
+from navity.models import PlaylistResolution, TrackEntry
 from navity.paths import RAW_DIR, find_cover
 from navity.services import is_music_video
+
+logger = logging.getLogger(__name__)
 
 
 def _yt_dlp_options() -> dict:
@@ -24,23 +29,34 @@ def _yt_dlp_options() -> dict:
     return ydl_opts
 
 
+def _is_unresolved_music_video(entry: TrackEntry) -> bool:
+    return (entry.isMusicVideo or is_music_video(entry)) and not entry.musicVideoOf
+
+
 def phase_download(resolution: PlaylistResolution) -> PlaylistResolution:
     n = len(resolution.tracks)
-    RAW_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        RAW_DIR.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise DownloadError(f"Could not create downloads directory {RAW_DIR}: {exc}") from exc
 
-    print(f"\n{'=' * 60}")
-    print(f"PHASE 3 — Download audio  ({n} tracks)")
-    print(f"{'=' * 60}")
+    logger.info("")
+    logger.info("%s", "=" * 60)
+    logger.info("PHASE 3 — Download audio  (%d tracks)", n)
+    logger.info("%s", "=" * 60)
 
-    # start from yt-dlp's parsed options (which auto-load the user's own config) and
-    # apply our download essentials on top
-    base_opts = _yt_dlp_options()
+    # Start from yt-dlp's parsed options (which auto-load the user's own config) and
+    # apply our download essentials on top.
+    try:
+        base_opts = _yt_dlp_options()
+    except Exception as exc:
+        raise DownloadError(f"Could not load yt-dlp options: {exc}") from exc
     base_opts["format"] = "bestaudio[ext=m4a]/bestaudio"
     base_opts["merge_output_format"] = "m4a"
     base_opts["writethumbnail"] = True
     base_opts["noplaylist"] = True
-    # the fallback audio stream may not be m4a (e.g. webm/opus) — extract/convert to m4a
-    # so the cached file is always a real m4a that can be tagged
+    # The fallback audio stream may not be m4a (e.g. webm/opus) — extract/convert to m4a
+    # so the cached file is always a real m4a that can be tagged.
     postprocessors = [
         pp
         for pp in (base_opts.get("postprocessors") or [])
@@ -57,31 +73,41 @@ def phase_download(resolution: PlaylistResolution) -> PlaylistResolution:
 
     for i, tr in enumerate(resolution.tracks, 1):
         vid = tr.videoId
-        track_dir = RAW_DIR / vid
+        if not vid:
+            logger.warning("  [%d/%d] ⏭  %s  (no video id)", i, n, tr.title)
+            continue
+        track_dir = RAW_DIR / cache_key(vid)
         audio_f = track_dir / "audio.m4a"
 
         if audio_f.exists() and find_cover(track_dir) is not None:
-            print(f"  [{i}/{n}] ⏭  {tr.title}  (cached)")
+            logger.info("  [%d/%d] ⏭  %s  (cached)", i, n, tr.title)
             continue
         if not tr.isAvailable:
-            print(f"  [{i}/{n}] ⏭  {tr.title}  (unavailable)")
+            logger.info("  [%d/%d] ⏭  %s  (unavailable)", i, n, tr.title)
             continue
-        if is_music_video(tr):
-            # we only ever save actual audio tracks (ATVs); music videos themselves are skipped
-            print(
-                f"  [{i}/{n}] ⏭  {tr.title}  "
-                f"(music video → audio track {tr.musicVideoOf or vid} not resolved)"
+        if _is_unresolved_music_video(tr):
+            # We only ever save actual audio tracks (ATVs); music videos themselves are skipped.
+            logger.info(
+                "  [%d/%d] ⏭  %s  (music video → audio track %s not resolved)",
+                i,
+                n,
+                tr.title,
+                tr.musicVideoOf or vid,
             )
             continue
 
-        track_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            track_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            logger.error("  [%d/%d] ✗ %s  %s", i, n, tr.title, exc)
+            continue
         url = f"https://www.youtube.com/watch?v={vid}"
         ydl_opts = {**base_opts, "outtmpl": str(track_dir / "audio.%(ext)s")}
         try:
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 ydl.download([url])
-            print(f"  [{i}/{n}] ✓ {tr.title}")
-        except Exception as e:
-            print(f"  [{i}/{n}] ✗ {tr.title}  {e}")
+            logger.info("  [%d/%d] ✓ %s", i, n, tr.title)
+        except Exception as exc:
+            logger.error("  [%d/%d] ✗ %s  %s", i, n, tr.title, exc)
 
     return resolution

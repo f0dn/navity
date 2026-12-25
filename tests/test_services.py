@@ -2,7 +2,15 @@
 
 from unittest.mock import patch
 
-from navity.models import Album, SongPlayback, Track
+from navity import cache
+from navity.models import (
+    Album,
+    CreditSection,
+    Playlist,
+    SongCredits,
+    SongPlayback,
+    Track,
+)
 from navity.services import YouTubeMusicService, is_music_video
 
 
@@ -129,3 +137,334 @@ def test_is_music_video_omv_is_music_video() -> None:
 def test_is_music_video_without_type_is_not_music_video() -> None:
     track = Track.model_validate({"videoId": "v1", "title": "Song"})
     assert is_music_video(track) is False
+
+
+def test_get_playlist_fetches_all_tracks() -> None:
+    svc = YouTubeMusicService()
+    raw = {"title": "PL", "tracks": [{"videoId": "v1", "title": "Song"}]}
+    with (
+        patch("navity.services.time.sleep"),
+        patch.object(svc.yt, "get_playlist", return_value=raw) as mock_pl,
+    ):
+        playlist = svc.get_playlist("PL1")
+    mock_pl.assert_called_once_with("PL1", limit=None)
+    assert isinstance(playlist, Playlist)
+    assert playlist.title == "PL"
+    assert [t.videoId for t in playlist.tracks] == ["v1"]
+
+
+def test_get_watch_playlist_uses_video_id_keyword() -> None:
+    svc = YouTubeMusicService()
+    with (
+        patch("navity.services.time.sleep"),
+        patch.object(svc.yt, "get_watch_playlist", return_value={"tracks": []}) as mock_wp,
+    ):
+        assert svc.get_watch_playlist("v1") == {"tracks": []}
+    mock_wp.assert_called_once_with(videoId="v1")
+
+
+def test_get_album_uses_disk_cache(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(cache, "ALBUM_DIR", tmp_path)
+    svc = YouTubeMusicService()
+    raw = {"title": "Album", "tracks": [{"videoId": "v1"}]}
+    with (
+        patch("navity.services.time.sleep"),
+        patch.object(svc.yt, "get_album", return_value=raw) as mock_album,
+    ):
+        first = svc.get_album("MPREb_1")
+        second = svc.get_album("MPREb_1")
+    mock_album.assert_called_once_with("MPREb_1")
+    assert first.id == "MPREb_1"
+    assert second.id == "MPREb_1"
+    assert second.title == "Album"
+
+
+def test_get_album_continues_when_cache_write_fails(tmp_path, monkeypatch, caplog) -> None:
+    monkeypatch.setattr(cache, "ALBUM_DIR", tmp_path)
+    svc = YouTubeMusicService()
+    raw = {"title": "Album", "tracks": []}
+
+    def fail_save(path, data):
+        raise OSError("disk full")
+
+    with (
+        patch("navity.services.save_album", fail_save),
+        patch("navity.services.time.sleep"),
+        patch.object(svc.yt, "get_album", return_value=raw),
+        caplog.at_level("WARNING", logger="navity.services"),
+    ):
+        album = svc.get_album("MPREb_1")
+    assert album.title == "Album"
+    assert "Could not write cache entry MPREb_1" in caplog.text
+
+
+def test_get_audio_playlist_caches_and_filters_invalid_items(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(cache, "AUDIOPLAYLIST_DIR", tmp_path)
+    svc = YouTubeMusicService()
+    raw = {
+        "tracks": [
+            {"videoId": "v1", "title": "Song"},
+            {"title": "No id"},
+            "not-a-dict",
+        ]
+    }
+    with (
+        patch("navity.services.time.sleep"),
+        patch.object(svc.yt, "get_playlist", return_value=raw) as mock_pl,
+    ):
+        first = svc.get_audio_playlist("OLAK1")
+        second = svc.get_audio_playlist("OLAK1")
+    mock_pl.assert_called_once_with("OLAK1", limit=None)
+    assert [t.videoId for t in first] == ["v1"]
+    assert [t.videoId for t in second] == ["v1"]
+
+
+def test_get_album_audio_tracks_without_playlist_id_uses_album_tracks() -> None:
+    svc = YouTubeMusicService()
+    album = Album.model_validate({"tracks": [{"videoId": "v1"}]})
+    assert [t.videoId for t in svc.get_album_audio_tracks(album)] == ["v1"]
+    assert svc.get_album_audio_tracks(None) == []
+
+
+def test_get_album_audio_tracks_prefers_audio_playlist(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(cache, "AUDIOPLAYLIST_DIR", tmp_path)
+    svc = YouTubeMusicService()
+    album = Album.model_validate(
+        {"audioPlaylistId": "OLAK1", "tracks": [{"videoId": "album_track"}]}
+    )
+    with (
+        patch("navity.services.time.sleep"),
+        patch.object(
+            svc.yt, "get_playlist", return_value={"tracks": [{"videoId": "audio_track"}]}
+        ) as mock_pl,
+    ):
+        tracks = svc.get_album_audio_tracks(album)
+    mock_pl.assert_called_once_with("OLAK1", limit=None)
+    assert [t.videoId for t in tracks] == ["audio_track"]
+
+
+def test_get_song_credits_caches(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(cache, "SONG_DIR", tmp_path)
+    svc = YouTubeMusicService()
+    raw = {"performed_by": {"localized_title": "Performed by", "data": ["A"]}}
+    with (
+        patch("navity.services.time.sleep"),
+        patch.object(svc.yt, "get_song_credits", return_value=raw) as mock_credits,
+    ):
+        first = svc.get_song_credits("MPTC1")
+        second = svc.get_song_credits("MPTC1")
+    mock_credits.assert_called_once_with("MPTC1")
+    assert isinstance(first, SongCredits)
+    assert first.performed_by.data == ["A"]
+    assert second.performed_by.data == ["A"]
+
+
+def test_get_song_by_video_id_caches(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(cache, "SONG_DIR", tmp_path)
+    svc = YouTubeMusicService()
+    raw = {"videoDetails": {"videoId": "v1", "title": "Song"}}
+    with (
+        patch("navity.services.time.sleep"),
+        patch.object(svc.yt, "get_song", return_value=raw) as mock_song,
+    ):
+        first = svc.get_song_by_video_id("v1")
+        second = svc.get_song_by_video_id("v1")
+    mock_song.assert_called_once_with("v1")
+    assert isinstance(first, SongPlayback)
+    assert second.videoDetails.title == "Song"
+
+
+def test_get_song_dispatches_credits_and_playback(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(cache, "SONG_DIR", tmp_path)
+    svc = YouTubeMusicService()
+    credits = SongCredits(performed_by=CreditSection(data=["A"]))
+    playback = SongPlayback()
+    with (
+        patch.object(svc, "get_song_credits", return_value=credits) as mock_credits,
+        patch.object(svc, "get_song_by_video_id", return_value=playback) as mock_playback,
+    ):
+        assert svc.get_song("MPTCabc") is credits
+        assert svc.get_song("vid123") is playback
+    mock_credits.assert_called_once_with("MPTCabc")
+    mock_playback.assert_called_once_with("vid123")
+
+
+def test_get_song_album_no_video_or_channel() -> None:
+    svc = YouTubeMusicService()
+    assert svc.get_song_album("") is None
+    with patch.object(svc, "get_song", return_value=_song_playback(None)):
+        assert svc.get_song_album("v1") is None
+
+
+def test_get_song_album_handles_artist_lookup_failures() -> None:
+    svc = YouTubeMusicService()
+    with (
+        patch.object(svc, "get_song", return_value=_song_playback("UC1")),
+        patch("navity.services.time.sleep"),
+        patch.object(svc.yt, "get_artist", side_effect=RuntimeError("boom")),
+    ):
+        assert svc.get_song_album("v1") is None
+    with (
+        patch.object(svc, "get_song", return_value=_song_playback("UC1")),
+        patch("navity.services.time.sleep"),
+        patch.object(svc.yt, "get_artist", return_value=["not", "a", "dict"]),
+    ):
+        assert svc.get_song_album("v1") is None
+
+
+def test_get_song_album_dedupes_and_skips_broken_albums() -> None:
+    svc = YouTubeMusicService()
+    album = Album.model_validate({"id": "MPREb_2", "tracks": [{"videoId": "v1"}]})
+    artist = {
+        "albums": {
+            "results": [
+                {"browseId": "MPREb_1"},
+                {"browseId": "MPREb_1"},
+                {"browseId": "MPREb_2"},
+                "bad",
+            ]
+        },
+        "singles": {"results": [{"browseId": "MPREb_1"}]},
+    }
+
+    def get_album(aid):
+        if aid == "MPREb_1":
+            raise RuntimeError("boom")
+        return album
+
+    with (
+        patch.object(svc, "get_song", return_value=_song_playback("UC1")),
+        patch("navity.services.time.sleep"),
+        patch.object(svc.yt, "get_artist", return_value=artist),
+        patch.object(svc, "get_album", side_effect=get_album) as mock_album,
+    ):
+        assert svc.get_song_album("v1") == album
+    assert [c.args[0] for c in mock_album.call_args_list] == ["MPREb_1", "MPREb_2"]
+
+
+def test_get_music_video_audio_handles_missing_related_and_errors() -> None:
+    svc = YouTubeMusicService()
+    with (
+        patch("navity.services.time.sleep"),
+        patch.object(svc, "get_watch_playlist", side_effect=RuntimeError("boom")),
+    ):
+        assert svc.get_music_video_audio("v1", "Title", "Artist") is None
+
+    with (
+        patch("navity.services.time.sleep"),
+        patch.object(svc, "get_watch_playlist", return_value={}),
+    ):
+        assert svc.get_music_video_audio("v1", "Title", "Artist") is None
+
+    with (
+        patch("navity.services.time.sleep"),
+        patch.object(svc, "get_watch_playlist", return_value={"related": "REL"}),
+        patch.object(svc.yt, "get_song_related", side_effect=RuntimeError("boom")),
+    ):
+        assert svc.get_music_video_audio("v1", "Title", "Artist") is None
+
+
+def test_get_music_video_audio_collects_nested_candidates_and_matches_title() -> None:
+    svc = YouTubeMusicService()
+    watch = {"related": "REL"}
+    sections = [
+        {
+            "contents": [
+                {
+                    "videoId": "other",
+                    "title": "Other",
+                    "artists": [{"name": "Someone Else"}],
+                    "videoType": "MUSIC_VIDEO_TYPE_ATV",
+                },
+                {
+                    "videoId": "atv",
+                    "title": "My Song (Live)",
+                    "artists": [{"name": "Artist Name"}],
+                    "videoType": "MUSIC_VIDEO_TYPE_ATV",
+                },
+                {
+                    "videoId": "omv",
+                    "title": "My Song",
+                    "artists": [{"name": "Artist Name"}],
+                    "videoType": "MUSIC_VIDEO_TYPE_OMV",
+                },
+            ]
+        }
+    ]
+    with (
+        patch("navity.services.time.sleep"),
+        patch.object(svc, "get_watch_playlist", return_value=watch),
+        patch.object(svc.yt, "get_song_related", return_value=sections),
+    ):
+        # prefers same artist; matches normalized title among ATV tracks
+        chosen = svc.get_music_video_audio("omv", "My Song", "Artist Name")
+    assert chosen is not None
+
+    sections = [
+        {
+            "contents": [
+                {
+                    "videoId": "atv",
+                    "title": "Different",
+                    "artists": [{"name": "Artist"}],
+                    "videoType": "MUSIC_VIDEO_TYPE_ATV",
+                },
+                {
+                    "videoId": "omv2",
+                    "title": "My Song",
+                    "artists": [{"name": "Artist"}],
+                    "videoType": "MUSIC_VIDEO_TYPE_OMV",
+                },
+            ]
+        }
+    ]
+    with (
+        patch("navity.services.time.sleep"),
+        patch.object(svc, "get_watch_playlist", return_value=watch),
+        patch.object(svc.yt, "get_song_related", return_value=sections),
+    ):
+        chosen = svc.get_music_video_audio("omv", "My Song", "Artist")
+    assert chosen is not None
+    assert chosen.videoId == "omv2"
+    assert chosen.videoType == "MUSIC_VIDEO_TYPE_ATV"
+
+
+def test_get_music_video_audio_falls_back_to_first_candidate() -> None:
+    svc = YouTubeMusicService()
+    sections = [
+        {
+            "contents": [
+                {
+                    "videoId": "c1",
+                    "title": "Unexpected",
+                    "artists": [{"name": "Artist"}],
+                }
+            ]
+        }
+    ]
+    with (
+        patch("navity.services.time.sleep"),
+        patch.object(svc, "get_watch_playlist", return_value={"related": "REL"}),
+        patch.object(svc.yt, "get_song_related", return_value=sections),
+    ):
+        chosen = svc.get_music_video_audio("omv", "Missing Title", "Artist")
+    assert chosen is not None
+    assert chosen.videoId == "c1"
+    assert chosen.videoType == "MUSIC_VIDEO_TYPE_ATV"
+
+
+def test_get_music_video_audio_returns_none_without_candidates() -> None:
+    svc = YouTubeMusicService()
+    with (
+        patch("navity.services.time.sleep"),
+        patch.object(svc, "get_watch_playlist", return_value={"related": "REL"}),
+        patch.object(svc.yt, "get_song_related", return_value=[]),
+    ):
+        assert svc.get_music_video_audio("omv", "Title", "Artist") is None
+
+
+def test_service_init_creates_ytmusic() -> None:
+    with patch("navity.services.YTMusic") as mock_yt:
+        svc = YouTubeMusicService()
+    mock_yt.assert_called_once_with()
+    assert svc.yt is mock_yt.return_value

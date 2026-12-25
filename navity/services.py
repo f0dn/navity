@@ -1,6 +1,6 @@
 """YouTube Music service: typed access to ytmusicapi with caching of raw metadata."""
 
-import re
+import logging
 import time
 
 from ytmusicapi import YTMusic
@@ -15,6 +15,9 @@ from navity.cache import (
     save_song,
 )
 from navity.models import Album, Playlist, SongCredits, SongPlayback, Track
+from navity.normalize import normalize
+
+logger = logging.getLogger(__name__)
 
 MUSIC_VIDEO_TYPE_OMV = VideoType.OMV.value
 MUSIC_VIDEO_TYPE_UGC = VideoType.UGC.value
@@ -25,12 +28,8 @@ AUDIO_VIDEO_TYPES = frozenset({MUSIC_VIDEO_TYPE_ATV, MUSIC_VIDEO_TYPE_OFFICIAL_S
 
 SPEED = 0.5  # seconds between API calls (be nice to YouTube)
 
-
-def _normalize(s: str | None) -> str:
-    """Lowercase + strip non-alphanumerics for fuzzy music video / audio track matching."""
-    if not s:
-        return ""
-    return re.sub(r"[^a-z0-9]+", "", s.lower())
+# Backwards-compatible alias.
+_normalize = normalize
 
 
 def is_music_video(track: Track) -> bool:
@@ -41,6 +40,62 @@ def is_music_video(track: Track) -> bool:
     # actual audio tracks (MUSIC_VIDEO_TYPE_ATV / MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC)
     # are saved directly; anything else (e.g. MUSIC_VIDEO_TYPE_OMV) is a music video
     return track.videoType not in AUDIO_VIDEO_TYPES
+
+
+def _cached(load, save, key: str, fetch):
+    """Load a raw cached response, fetching and persisting it on a cache miss.
+
+    The cache is an optimization: a failed write is logged and does not abort the
+    sync, since the freshly fetched response is still usable.
+    """
+    raw = load(key)
+    if raw is None:
+        time.sleep(SPEED)
+        raw = fetch()
+        try:
+            save(key, raw)
+        except OSError as exc:
+            logger.warning("Could not write cache entry %s: %s", key, exc)
+    return raw
+
+
+def _collect_related_tracks(items) -> list[Track]:
+    candidates: list[Track] = []
+
+    def collect(entries) -> None:
+        for item in entries or []:
+            if not isinstance(item, dict):
+                continue
+            if item.get("videoId"):
+                candidates.append(Track.model_validate(item))
+            collect(item.get("contents"))
+
+    collect(items)
+    return candidates
+
+
+def _prefer_same_artist(candidates: list[Track], omv_artist: str | None) -> list[Track]:
+    if not omv_artist:
+        return candidates
+    artist_key = normalize(omv_artist)
+    same_artist = [
+        c for c in candidates if normalize(c.artists[0].name if c.artists else None) == artist_key
+    ]
+    return same_artist or candidates
+
+
+def _match_candidate(pool: list[Track], omv_title: str | None) -> Track | None:
+    if omv_title:
+        target = normalize(omv_title)
+        for c in pool:
+            if c.videoType == MUSIC_VIDEO_TYPE_ATV and normalize(c.title) == target:
+                return c
+        # no ATV with a matching title — fall back to the official music video of
+        # the same song (e.g. the artist's own upload) and treat it as the audio
+        for c in pool:
+            if c.videoType == MUSIC_VIDEO_TYPE_OMV and normalize(c.title) == target:
+                return c
+    return next((c for c in pool if c.videoType == MUSIC_VIDEO_TYPE_ATV), None)
 
 
 class YouTubeMusicService:
@@ -59,27 +114,20 @@ class YouTubeMusicService:
         time.sleep(SPEED)
         return self.yt.get_watch_playlist(videoId=video_id)
 
-    def get_lyrics(self, browse_id: str) -> dict | None:
-        time.sleep(SPEED)
-        return self.yt.get_lyrics(browse_id)
-
     # ─── albums (cached raw responses) ───────────────────────────────
 
     def get_album(self, album_id: str) -> Album:
-        raw = load_album(album_id)
-        if raw is None:
-            time.sleep(SPEED)
-            raw = self.yt.get_album(album_id)
-            save_album(album_id, raw)
+        raw = _cached(load_album, save_album, album_id, lambda: self.yt.get_album(album_id))
         return Album.model_validate(raw).model_copy(update={"id": album_id})
 
     def get_audio_playlist(self, audio_playlist_id: str) -> list[Track]:
         """Get the tracks of an audio playlist (``yt.get_playlist``), cached raw response."""
-        raw = load_audio_playlist(audio_playlist_id)
-        if raw is None:
-            time.sleep(SPEED)
-            raw = self.yt.get_playlist(audio_playlist_id, limit=None)
-            save_audio_playlist(audio_playlist_id, raw)
+        raw = _cached(
+            load_audio_playlist,
+            save_audio_playlist,
+            audio_playlist_id,
+            lambda: self.yt.get_playlist(audio_playlist_id, limit=None),
+        )
         tracks: list[Track] = []
         for item in (raw or {}).get("tracks") or []:
             if isinstance(item, dict) and item.get("videoId"):
@@ -103,26 +151,33 @@ class YouTubeMusicService:
             return list(album.tracks)
         try:
             tracks = self.get_audio_playlist(album.audioPlaylistId)
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "Could not fetch audio playlist %s (%s); using album tracks",
+                album.audioPlaylistId,
+                exc,
+            )
             tracks = []
         return tracks or list(album.tracks)
 
     # ─── songs (cached raw responses) ─────────────────────────────────
 
     def get_song_credits(self, browse_id: str) -> SongCredits:
-        raw = load_song(browse_id)
-        if raw is None:
-            time.sleep(SPEED)
-            raw = self.yt.get_song_credits(browse_id)
-            save_song(browse_id, raw)
+        raw = _cached(
+            load_song,
+            save_song,
+            browse_id,
+            lambda: self.yt.get_song_credits(browse_id),
+        )
         return SongCredits.model_validate(raw)
 
     def get_song_by_video_id(self, video_id: str) -> SongPlayback:
-        raw = load_song(video_id)
-        if raw is None:
-            time.sleep(SPEED)
-            raw = self.yt.get_song(video_id)
-            save_song(video_id, raw)
+        raw = _cached(
+            load_song,
+            save_song,
+            video_id,
+            lambda: self.yt.get_song(video_id),
+        )
         return SongPlayback.model_validate(raw)
 
     def get_song(self, song_id: str) -> SongCredits | SongPlayback:
@@ -149,7 +204,8 @@ class YouTubeMusicService:
         time.sleep(SPEED)
         try:
             artist = self.yt.get_artist(channel_id)
-        except Exception:
+        except Exception as exc:
+            logger.warning("Could not fetch artist %s for song %s: %s", channel_id, video_id, exc)
             return None
         if not isinstance(artist, dict):
             return None
@@ -164,7 +220,10 @@ class YouTubeMusicService:
                 seen.add(browse_id)
                 try:
                     album = self.get_album(browse_id)
-                except Exception:
+                except Exception as exc:
+                    logger.debug(
+                        "Skipping artist release %s for song %s: %s", browse_id, video_id, exc
+                    )
                     continue
                 if album is None:
                     continue
@@ -182,7 +241,8 @@ class YouTubeMusicService:
         actual audio track (``MUSIC_VIDEO_TYPE_ATV``) that belongs to the same song."""
         try:
             watch = self.get_watch_playlist(video_id)
-        except Exception:
+        except Exception as exc:
+            logger.warning("Could not fetch watch playlist for %s: %s", video_id, exc)
             return None
 
         related_id = watch.get("related") if isinstance(watch, dict) else None
@@ -192,58 +252,13 @@ class YouTubeMusicService:
         try:
             time.sleep(SPEED)
             sections = self.yt.get_song_related(related_id) or []
-        except Exception:
+        except Exception as exc:
+            logger.warning("Could not fetch related tracks for %s: %s", video_id, exc)
             return None
 
-        candidates: list[Track] = []
-
-        def collect(items) -> None:
-            for item in items or []:
-                if not isinstance(item, dict):
-                    continue
-                if item.get("videoId"):
-                    candidates.append(Track.model_validate(item))
-                collect(item.get("contents"))
-
-        collect(sections)
-
-        pool = candidates
-        if omv_artist:
-            # the related list may contain the whole album catalog (and covers); prefer
-            # candidates that are actually by the same artist as the music video
-            artist_key = _normalize(omv_artist)
-            same_artist = [
-                c
-                for c in candidates
-                if _normalize(c.artists[0].name if c.artists else None) == artist_key
-            ]
-            if same_artist:
-                pool = same_artist
-
-        chosen = None
-        if omv_title:
-            # within the same-artist pool, prefer the candidate whose (normalized) title
-            # matches the music video's own title
-            target = _normalize(omv_title)
-            for c in pool:
-                if c.videoType == MUSIC_VIDEO_TYPE_ATV and _normalize(c.title) == target:
-                    chosen = c
-                    break
-            if chosen is None:
-                # no ATV with a matching title — fall back to the official music video of
-                # the same song (e.g. the artist's own upload) and treat it as the audio
-                official = next(
-                    (
-                        c
-                        for c in pool
-                        if c.videoType == MUSIC_VIDEO_TYPE_OMV and _normalize(c.title) == target
-                    ),
-                    None,
-                )
-                if official is not None:
-                    chosen = official
-        if chosen is None:
-            chosen = next((c for c in pool if c.videoType == MUSIC_VIDEO_TYPE_ATV), None)
+        candidates = _collect_related_tracks(sections)
+        pool = _prefer_same_artist(candidates, omv_artist)
+        chosen = _match_candidate(pool, omv_title)
         if chosen is None and pool:
             # related tracks are not always parsed with a video type; fall back to the
             # first related track and treat it as the audio track of the music video

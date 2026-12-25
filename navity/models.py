@@ -146,8 +146,6 @@ class TrackEntry(BaseModel):
     isMusicVideo: bool = False
     musicVideoOf: str | None = None
     creditsBrowseId: str | None = None
-    lyrics: str | None = None
-    lyricsSource: str | None = None
     writtenBy: list[str] = Field(default_factory=list)
     producedBy: list[str] = Field(default_factory=list)
 
