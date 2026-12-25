@@ -9,6 +9,14 @@ def test_load_raw_returns_none_when_missing(tmp_path: Path) -> None:
     assert cache.load_raw(tmp_path / "missing.json") is None
 
 
+def test_load_raw_returns_none_for_corrupt_json(tmp_path: Path) -> None:
+    broken = tmp_path / "broken.json"
+    broken.write_text("{not json")
+    assert cache.load_raw(broken) is None
+    broken.write_text("[]")
+    assert cache.load_raw(broken) is None
+
+
 def test_save_load_raw_roundtrip(tmp_path: Path) -> None:
     data = {"videoId": "abc", "title": "Song"}
     cache.save_raw(tmp_path / "abc.json", data)

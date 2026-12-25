@@ -1,6 +1,7 @@
 """Phase 1 — resolve a playlist into album-backed song metadata."""
 
 import re
+from urllib.parse import urlparse
 
 from youtubemetadata.models import (
     Album,
@@ -27,48 +28,55 @@ def _normalize_title(title: str | None) -> str:
     return re.sub(r"[^a-z0-9]+", "", cleaned.lower())
 
 
+VERSION_KEYWORDS = (
+    "deluxe",
+    "remastered",
+    "anniversary",
+    "expanded",
+    "bonus",
+    "acoustic",
+    "live",
+    "mono",
+    "stereo",
+    "single",
+    "mix",
+    "edit",
+    "instrumental",
+    "demo",
+    "orchestral",
+    "piano",
+    "strings",
+    "a cappella",
+    "cappella",
+)
+
+
 def _split_album_version(album_nm: str | None) -> tuple[str | None, str]:
     """Split an album-version tag from the album name.
 
     The version is only considered when it appears in parentheses, e.g.
     "Song (Deluxe Version)" -> ("Deluxe", "Song"). Returns (version, clean_name).
+    Every parenthetical is checked; when a version is found, all parentheticals are
+    stripped from the clean name.
     """
     if not album_nm:
         return None, ""
-    clean = album_nm.strip()
+    original = album_nm.strip()
     version = None
-    m = re.search(r"\(([^)]*)\)", clean)
-    if m:
+    for m in re.finditer(r"\(([^)]*)\)", original):
         inner = m.group(1).lower()
-        for kw in (
-            "deluxe",
-            "remastered",
-            "anniversary",
-            "expanded",
-            "bonus",
-            "acoustic",
-            "live",
-            "mono",
-            "stereo",
-            "single",
-            "mix",
-            "edit",
-            "instrumental",
-            "demo",
-            "orchestral",
-            "piano",
-            "strings",
-            "a cappella",
-            "cappella",
-        ):
+        for kw in VERSION_KEYWORDS:
             if kw in inner:
                 version = kw.capitalize()
                 break
-        clean = clean[: m.start()].strip() if version else album_nm.strip()
+        if version is not None:
+            break
     if version is None:
-        # keep parentheticals that do not carry a version tag (e.g. "(Acoustic Mix)")
-        clean = album_nm.strip()
-    return version, clean or album_nm.strip()
+        # keep parentheticals that do not carry a version tag (e.g. "(Night)")
+        return None, original or album_nm.strip()
+    clean = re.sub(r"\s*\([^)]*\)", "", original)
+    clean = re.sub(r"\s+", " ", clean).strip()
+    return version, clean or original
 
 
 def _fetch_albums(
@@ -82,9 +90,10 @@ def _fetch_albums(
 ]:
     """Fetch every album of ``album_ids`` (skipping failures) plus their audio tracks.
 
-    Returns ``(albums, album_tracks, track_albums, album_track_lists, album_zero_based)``
-    where ``album_tracks`` maps a videoId to its album track and ``track_albums`` maps a
-    videoId to the album it belongs to.
+    Returns ``(albums, album_track_lists, album_tracks, track_albums, album_zero_based)``
+    where ``album_track_lists`` maps an album id to its tracks, ``album_tracks`` maps a
+    videoId to its album track and ``track_albums`` maps a videoId to the album it
+    belongs to.
     """
     albums: dict[str, Album | None] = {}
     album_track_lists: dict[str, list[Track]] = {}
@@ -105,7 +114,11 @@ def _fetch_albums(
     for aid, album in sorted(albums.items()):
         if album is None:
             continue
-        ats = svc.get_album_audio_tracks(album)
+        try:
+            ats = svc.get_album_audio_tracks(album)
+        except Exception as e:
+            print(f"  ✗ {aid}  audio playlist failed, using album tracks: {e}")
+            ats = list(album.tracks)
         album_track_lists[aid] = ats
         for at in ats:
             if at.videoId:
@@ -123,7 +136,7 @@ def _fetch_albums(
 def phase_resolve(
     playlist_url: str, service: YouTubeMusicService | None = None
 ) -> PlaylistResolution:
-    """Collect all albums of a playlist and save (cache) every song that is also in it.
+    """Collect all albums of a playlist and save every song of every resolved album.
 
     Every song of every resolved album is part of the resolution — not just the songs the
     playlist happens to feature: a playlist holding 2 songs from 2 albums resolves to all
@@ -150,12 +163,20 @@ def phase_resolve(
     else:
         # any other youtube url (song / album / bare video) — a song resolves to its album
         song_video_id = extract_video_id(playlist_url) or ""
-        album = svc.get_song_album(song_video_id) if song_video_id else None
+        if song_video_id:
+            try:
+                album = svc.get_song_album(song_video_id)
+            except Exception as e:
+                print(f"  ✗ could not resolve album for song {song_video_id}: {e}")
+                album = None
         if album is None and not song_video_id:
             # album-style url (e.g. /album/MPREb_...) — fetch the album directly
-            for seg in playlist_url.split("/"):
+            for seg in urlparse(playlist_url).path.split("/"):
                 if seg.startswith("MPRE"):
-                    album = svc.get_album(seg)
+                    try:
+                        album = svc.get_album(seg)
+                    except Exception as e:
+                        print(f"  ✗ could not fetch album {seg}: {e}")
                     break
         if album is not None and album.id:
             print(f"resolving song album: {album.title or 'Unknown'} ({album.id})")
@@ -221,10 +242,11 @@ def phase_resolve(
         music_video_of = None
         src = track
 
+        processed.add(vid)
+
         if is_music:
             # music videos (e.g. MUSIC_VIDEO_TYPE_OMV) are not audio tracks — swap for the
             # actual audio track (MUSIC_VIDEO_TYPE_ATV) via the watch page related list
-            print(f"  [{idx}/{len(sources)}] ♪ music video → audio track  {vid}  {t.title}")
             related = svc.get_music_video_audio(
                 vid, t.title, t.artists[0].name if t.artists else None
             )
@@ -232,12 +254,17 @@ def phase_resolve(
                 src = related
                 audio_vid = related.videoId
                 music_video_of = vid
+                if audio_vid != vid and audio_vid in processed:
+                    print(
+                        f"  [{idx}/{len(sources)}] ⏭  {t.title}  "
+                        f"(audio track {audio_vid} already resolved)"
+                    )
+                    continue
                 print(
                     f"  [{idx}/{len(sources)}] ♪ music video → audio track  {vid}  {t.title}  →  {audio_vid}"
                 )
 
-        processed.add(vid)
-        if audio_vid and audio_vid not in processed:
+        if audio_vid:
             processed.add(audio_vid)
 
         artists = [a.name or "" for a in src.artists]
@@ -260,18 +287,18 @@ def phase_resolve(
             # playlist tracks reference their album via an AlbumRef even when the videoId
             # is not part of the fetched album track list (e.g. album-version swaps)
             aid = t.album.id
-        album = albums.get(aid) if aid else None
-        if album is not None:
-            album_nm = album.title or album_nm
-            album_art = [a.name for a in album.artists if a.name] or [artist]
-            album_description = album.description
-            year = album.year
-            track_tot = album.trackCount
+        entry_album = albums.get(aid) if aid else None
+        if entry_album is not None:
+            album_nm = entry_album.title or album_nm
+            album_art = [a.name for a in entry_album.artists if a.name] or [artist]
+            album_description = entry_album.description
+            year = entry_album.year
+            track_tot = entry_album.trackCount
             # the audio track (ATV) may not be an album track itself, so fall back to the
             # music video (OMV) track for the shared metadata (e.g. track number); track
             # numbers come from the album's track list (audio playlist items carry none)
             track_base = 1 if aid in album_zero_based else 0
-            album_ats = album.tracks or []
+            album_ats = entry_album.tracks or []
             for at in album_ats:
                 if at.videoId not in (audio_vid, vid):
                     continue

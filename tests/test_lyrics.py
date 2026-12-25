@@ -58,6 +58,16 @@ def test_phase_lyrics_joins_list_of_lines() -> None:
     assert resolution.tracks[0].lyrics == "Hello\nWorld"
 
 
+def test_phase_lyrics_joins_list_of_dict_lines() -> None:
+    svc = FakeLyricsService(
+        watch={"lyrics": {"browseId": "LYR1"}},
+        lyrics={"lyrics": [{"text": "Hello"}, {"text": "World"}], "source": "yt"},
+    )
+    resolution = _resolution()
+    lyrics_phase.phase_lyrics(resolution, service=svc)
+    assert resolution.tracks[0].lyrics == "Hello\nWorld"
+
+
 def test_phase_lyrics_without_lyrics_id() -> None:
     svc = FakeLyricsService(watch={}, lyrics=None)
     resolution = _resolution()

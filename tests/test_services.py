@@ -68,6 +68,39 @@ def test_get_song_album_returns_none_when_no_album_matches() -> None:
         assert svc.get_song_album("unknown") is None
 
 
+def test_get_song_album_searches_singles_section() -> None:
+    svc = YouTubeMusicService()
+    album = Album.model_validate(
+        {
+            "id": "MPREb_single",
+            "title": "Single",
+            "tracks": [{"videoId": "sv1", "title": "Song"}],
+        }
+    )
+    with (
+        patch.object(svc, "get_song", return_value=_song_playback("UCjayz")),
+        patch.object(svc.yt, "get_artist") as mock_artist,
+        patch.object(svc, "get_album", return_value=album) as mock_album,
+    ):
+        mock_artist.return_value = {
+            "albums": {"results": []},
+            "singles": {"results": [{"browseId": "MPREb_single"}]},
+        }
+        assert svc.get_song_album("sv1") == album
+    mock_album.assert_called_once_with("MPREb_single")
+
+
+def test_get_album_audio_tracks_falls_back_to_album_tracks() -> None:
+    svc = YouTubeMusicService()
+    track = Track.model_validate({"videoId": "v1", "title": "Song"})
+    album = Album.model_validate(
+        {"audioPlaylistId": "OLAK5uy_x", "tracks": [{"videoId": "v1", "title": "Song"}]}
+    )
+    with patch.object(svc, "get_audio_playlist", side_effect=RuntimeError("boom")):
+        tracks = svc.get_album_audio_tracks(album)
+    assert [t.videoId for t in tracks] == [track.videoId]
+
+
 def test_is_music_video_official_source_music_is_audio() -> None:
     track = Track.model_validate(
         {

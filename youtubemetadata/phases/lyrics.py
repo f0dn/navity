@@ -38,7 +38,14 @@ def phase_lyrics(
                     if isinstance(raw, str):
                         tr.lyrics = raw
                     else:
-                        tr.lyrics = "\n".join(ln.text for ln in raw)
+                        lines: list[str] = []
+                        for line in raw:
+                            if isinstance(line, dict):
+                                text = line.get("text")
+                            else:
+                                text = getattr(line, "text", line)
+                            lines.append(str(text or ""))
+                        tr.lyrics = "\n".join(lines)
                     tr.lyricsSource = res.get("source") or ""
                     print(f"  [{i}/{n}] ✓ {tr.title}")
                 else:

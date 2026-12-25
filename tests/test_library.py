@@ -244,7 +244,7 @@ def test_tag_values_map_navidrome_fields() -> None:
     assert values["yt_id"] == "atv1"
 
 
-def test_tag_values_join_multiple_artists_with_feat() -> None:
+def test_tag_values_keep_multiple_artists() -> None:
     entry = TrackEntry(
         index=1,
         title="Empire State of Mind",
@@ -260,6 +260,35 @@ def test_tag_values_join_multiple_artists_with_feat() -> None:
     assert values["album"] == "Album One"
     assert values["track"] == 1
     assert values["tracktotal"] == 2
+
+
+def test_display_artist_uses_album_artists_with_fallback() -> None:
+    entry = TrackEntry(index=1, artist="Track Artist", artists=["Track Artist"])
+    assert library_phase._display_artist(entry) == "Track Artist"
+    entry.albumArtist = ["Artist A", "Artist B"]
+    assert library_phase._display_artist(entry) == "Artist A / Artist B"
+
+
+def test_phase_library_embeds_non_webp_cover(tmp_path: Path) -> None:
+    lib = tmp_path / "library"
+    raw_root = tmp_path / "raw"
+    audio = raw_root / "atv1" / "audio.m4a"
+    audio.parent.mkdir(parents=True)
+    audio.write_bytes(b"fake-audio")
+    Image.new("RGB", (1, 1)).save(raw_root / "atv1" / "audio.jpg", format="JPEG")
+
+    fake_mp4_class = type("FakeMP4", (), {"save": MagicMock()})
+    tag = fake_mp4_class()
+    tag.tags = MagicMock()
+
+    with (
+        patch("youtubemetadata.phases.library.RAW_DIR", raw_root),
+        patch("youtubemetadata.phases.library.MutagenFile", return_value=tag),
+        patch("youtubemetadata.phases.library.MP4Tag", fake_mp4_class),
+    ):
+        library_phase.phase_library(_resolution(), lib)
+
+    assert any(call.args[0] == "covr" for call in tag.tags.__setitem__.call_args_list)
 
 
 def test_embed_cover_writes_apic(tmp_path: Path) -> None:

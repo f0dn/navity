@@ -1,8 +1,8 @@
 """Disk cache for raw YouTube Music metadata responses.
 
-Only what comes back from ``ytmusicapi`` is cached (album and song responses).
-Everything derived from those responses (resolutions, lyrics, downloads, …) is
-kept in memory only and never persisted here.
+Only what comes back from ``ytmusicapi`` is cached (album, song and audio-playlist
+responses). Everything derived from those responses (resolutions, lyrics, downloads, …)
+is kept in memory only and never persisted here.
 """
 
 import json
@@ -12,9 +12,13 @@ from youtubemetadata.paths import ALBUM_DIR, AUDIOPLAYLIST_DIR, SONG_DIR
 
 
 def load_raw(path: Path) -> dict | None:
-    if path.exists():
-        return json.loads(path.read_text())
-    return None
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text())
+    except OSError, json.JSONDecodeError:
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def save_raw(path: Path, data: dict) -> None:

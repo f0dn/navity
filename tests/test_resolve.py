@@ -324,6 +324,9 @@ def test_album_version_detection() -> None:
     # parentheticals without a version tag are kept as-is
     assert resolve_phase._split_album_version("Song (Night)") == (None, "Song (Night)")
     assert resolve_phase._split_album_version("Song (Single Version)") == ("Single", "Song")
+    # every parenthetical is checked; all are stripped once a version is found
+    assert resolve_phase._split_album_version("Song (Explicit) (Deluxe)") == ("Deluxe", "Song")
+    assert resolve_phase._split_album_version("Song (Night) (Live)") == ("Live", "Song")
 
 
 def test_normalize_title_strips_version_parentheticals_only() -> None:
@@ -407,6 +410,15 @@ def test_resolve_keeps_playlist_tracks_without_album_as_is() -> None:
     assert entry.isAvailable is True
 
 
+def test_resolve_album_browse_url_with_query_still_resolves_album() -> None:
+    resolution = resolve_phase.phase_resolve(
+        "https://music.youtube.com/browse/MPREb_123?si=abc", service=FakeService()
+    )
+    assert resolution.playlistTitle == "Album One"
+    assert [t.videoId for t in resolution.tracks] == ["esom"]
+    assert resolution.tracks[0].albumId == "MPREb_123"
+
+
 def test_resolve_song_url_resolves_the_songs_of_the_songs_album() -> None:
     """A song url resolves to the album it belongs to (full album is saved)."""
     resolution = resolve_phase.phase_resolve(
@@ -431,3 +443,42 @@ def test_resolve_song_url_expands_to_whole_album() -> None:
     assert saved["s1"].trackNumber == 1
     assert saved["s1"].trackTotal == 2
     assert saved["s1b"].trackNumber == 2
+    assert resolution.playlistTitle == "Album A"
+
+
+def test_resolve_skips_duplicate_when_music_video_maps_to_resolved_audio() -> None:
+    """An OMV that swaps to an ATV already resolved from the album must not be duplicated."""
+
+    class DuplicateService(FakeService):
+        def get_album_audio_tracks(self, album) -> list:
+            if album is None:
+                return []
+            return [t for t in (album.tracks or []) if t.videoId in ("esom", "atv3")]
+
+        def get_album(self, album_id: str):
+            album = super().get_album(album_id)
+            if album is None:
+                return None
+            atv3 = Track.model_validate(
+                {
+                    "videoId": "atv3",
+                    "title": "Song Three",
+                    "artists": [{"name": "Artist", "id": "UCabc"}],
+                    "album": "Album One",
+                    "duration": "3:00",
+                    "duration_seconds": 180,
+                    "trackNumber": 3,
+                    "isAvailable": True,
+                    "isExplicit": False,
+                    "videoType": "MUSIC_VIDEO_TYPE_ATV",
+                    "creditsBrowseId": "MPTCsong3",
+                }
+            )
+            return album.model_copy(update={"tracks": [*album.tracks, atv3]})
+
+    resolution = resolve_phase.phase_resolve(
+        "https://www.youtube.com/playlist?list=PLabc", service=DuplicateService()
+    )
+    video_ids = [t.videoId for t in resolution.tracks]
+    assert video_ids.count("atv3") == 1
+    assert set(video_ids) == {"esom", "atv3"}

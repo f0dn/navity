@@ -34,5 +34,9 @@ def test_extract_video_id_from_shorts_url() -> None:
     assert extract_video_id("https://www.youtube.com/shorts/abc12345678") == "abc12345678"
 
 
+def test_extract_video_id_from_live_url_and_whitespace() -> None:
+    assert extract_video_id("  https://www.youtube.com/live/abc12345678  ") == "abc12345678"
+
+
 def test_extract_video_id_returns_none_for_playlist_url() -> None:
     assert extract_video_id("https://www.youtube.com/playlist?list=PLabc123") is None

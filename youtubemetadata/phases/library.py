@@ -11,7 +11,7 @@ from mutagen import File as MutagenFile
 from mutagen.mp4 import MP4 as MP4Tag, MP4Cover
 
 from youtubemetadata.models import PlaylistResolution, TrackEntry
-from youtubemetadata.paths import RAW_DIR
+from youtubemetadata.paths import RAW_DIR, find_cover
 
 
 def _folder(name: str | None) -> str:
@@ -29,12 +29,12 @@ def _artist_list(entry: TrackEntry) -> list[str]:
 
 
 def _display_artist(entry: TrackEntry) -> str:
-    """Display name of an artist / album artist list.
+    """Artist folder name from the album artists (falling back to the track artists).
 
-    Multiple artists are joined with ``" feat. "`` (e.g. ``"Alice feat. Bob"``); a
-    single artist is used as-is.
+    Multiple artists are joined with ``" / "`` (e.g. ``"Alice / Bob"``); a single
+    artist is used as-is.
     """
-    artists = entry.albumArtist
+    artists = _album_artist_list(entry, _artist_list(entry))
     if len(artists) <= 1:
         return artists[0] if artists else "Unknown"
     return " / ".join(artists)
@@ -177,17 +177,20 @@ def phase_library(resolution: PlaylistResolution, library_path: str | Path) -> P
     for i, entry in enumerate(resolution.tracks, 1):
         if not entry.isAvailable:
             skipped += 1
+            print(f"  [{i}/{n}] ⏭  {entry.title}  (unavailable)")
             continue
         if entry.isMusicVideo and not entry.musicVideoOf:
             # music video → audio track could not be resolved, nothing to save
             skipped += 1
+            print(f"  [{i}/{n}] ⏭  {entry.title}  (music video not resolved)")
             continue
         src_file = RAW_DIR / entry.videoId / "audio.m4a"
         if not src_file.is_file():
             skipped += 1
+            print(f"  [{i}/{n}] ⏭  {entry.title}  (not downloaded)")
             continue
         # yt-dlp wrote the pulled album art next to the audio (audio.m4a → audio.webp)
-        cover_file = RAW_DIR / entry.videoId / "audio.webp"
+        cover_file = find_cover(RAW_DIR / entry.videoId)
 
         album_name = entry.album or "Unknown"
         if entry.albumVersion:

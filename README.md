@@ -22,8 +22,15 @@ python -m youtubemetadata.pipeline "https://music.youtube.com/playlist?list=PLGu
 
 The CLI runs the full flow:
 
-1. **resolve** — collect all albums of the playlist (or of a song's album) and pick the songs
-2. **lyrics** — fetch lyrics for the resolved tracks (optional)
-3. **download** — download the audio of the resolved tracks via `yt-dlp`
+1. **resolve** — collect the albums of the playlist (or the song's album) and resolve every
+   song of every album in full
+2. **lyrics** — fetch lyrics for the resolved tracks
+3. **download** — download each track as m4a via `yt-dlp` (your own yt-dlp config is loaded)
+   along with the album art
 4. **library** — write the tracks into a Navidrome-compatible library at the given path
-   (artist / album / song directory structure + audio file tags)
+   (artist / album / track folder and file names use underscores instead of spaces or
+   special characters; album folders carry the YouTube album id so same-named album
+   versions stay separate)
+
+Raw YouTube Music metadata responses are cached under `$XDG_CACHE_HOME/youtubemetadata`
+(or `~/.cache/youtubemetadata`).

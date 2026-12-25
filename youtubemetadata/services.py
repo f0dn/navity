@@ -94,13 +94,18 @@ class YouTubeMusicService:
         only contains actual audio tracks, so album tracks are resolved from there.
 
         The raw audio playlist response is cached like any other raw metadata response.
-        Falls back to the album's own track list when the album has no audio playlist id.
+        Falls back to the album's own track list when the album has no audio playlist id,
+        or when the audio playlist cannot be fetched / is empty.
         """
         if album is None:
             return []
         if not album.audioPlaylistId:
             return list(album.tracks)
-        return self.get_audio_playlist(album.audioPlaylistId)
+        try:
+            tracks = self.get_audio_playlist(album.audioPlaylistId)
+        except Exception:
+            tracks = []
+        return tracks or list(album.tracks)
 
     # ─── songs (cached raw responses) ─────────────────────────────────
 
@@ -130,8 +135,9 @@ class YouTubeMusicService:
     def get_song_album(self, video_id: str) -> Album | None:
         """Resolve the album a song (YouTube ``videoId``) belongs to.
 
-        Walks the artist channel of the song and looks for an album whose track list
-        contains the video. Returns ``None`` when no album could be resolved.
+        Walks the artist channel of the song and looks for a release (album, EP or
+        single) whose track list contains the video. Returns ``None`` when no album
+        could be resolved.
         """
         if not video_id:
             return None
@@ -140,17 +146,30 @@ class YouTubeMusicService:
         channel_id = details.channelId if details else None
         if not channel_id:
             return None
-        artist = self.yt.get_artist(channel_id)
-        albums = artist.get("albums") or {} if isinstance(artist, dict) else {}
-        for res in albums.get("results") or []:
-            browse_id = res.get("browseId") if isinstance(res, dict) else None
-            if not browse_id:
+        time.sleep(SPEED)
+        try:
+            artist = self.yt.get_artist(channel_id)
+        except Exception:
+            return None
+        if not isinstance(artist, dict):
+            return None
+        seen: set[str] = set()
+        for section in artist.values():
+            if not isinstance(section, dict):
                 continue
-            album = self.get_album(browse_id)
-            if album is None:
-                continue
-            if any((t.videoId or "") == video_id for t in album.tracks or []):
-                return album
+            for res in section.get("results") or []:
+                browse_id = res.get("browseId") if isinstance(res, dict) else None
+                if not browse_id or browse_id in seen:
+                    continue
+                seen.add(browse_id)
+                try:
+                    album = self.get_album(browse_id)
+                except Exception:
+                    continue
+                if album is None:
+                    continue
+                if any((t.videoId or "") == video_id for t in album.tracks or []):
+                    return album
         return None
 
     # ─── music videos → audio tracks ─────────────────────────────────

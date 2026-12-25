@@ -1,5 +1,6 @@
 """Phase 3 — download audio via yt-dlp Python API."""
 
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from youtubemetadata.models import PlaylistResolution, TrackEntry
@@ -16,7 +17,8 @@ def _resolution() -> PlaylistResolution:
     )
 
 
-def test_download_uses_yt_dlp_python_api() -> None:
+def test_download_uses_yt_dlp_python_api(tmp_path: Path) -> None:
+    raw_dir = tmp_path / "raw"
     ydl_opts = {
         "format": "bestaudio[ext=m4a]/bestaudio",
         "merge_output_format": "m4a",
@@ -25,6 +27,7 @@ def test_download_uses_yt_dlp_python_api() -> None:
         "noplaylist": True,
     }
     with (
+        patch("youtubemetadata.phases.download.RAW_DIR", raw_dir),
         patch("youtubemetadata.phases.download.yt_dlp.parse_options") as mock_parse,
         patch("youtubemetadata.phases.download.yt_dlp.YoutubeDL") as mock_ydl,
     ):
@@ -44,4 +47,27 @@ def test_download_uses_yt_dlp_python_api() -> None:
         assert opts["writethumbnail"] is True
         assert opts["noplaylist"] is True
         assert "atv1" in str(opts["outtmpl"])
+        assert str(opts["outtmpl"]).endswith("audio.%(ext)s")
+        assert any(
+            pp.get("key") == "FFmpegExtractAudio" and pp.get("preferredcodec") == "m4a"
+            for pp in opts["postprocessors"]
+        )
         instance.download.assert_called_once_with(["https://www.youtube.com/watch?v=atv1"])
+
+
+def test_download_skips_when_audio_and_cover_exist(tmp_path: Path) -> None:
+    raw_dir = tmp_path / "raw"
+    track_dir = raw_dir / "atv1"
+    track_dir.mkdir(parents=True)
+    (track_dir / "audio.m4a").write_bytes(b"audio")
+    (track_dir / "audio.jpg").write_bytes(b"cover")
+
+    with (
+        patch("youtubemetadata.phases.download.RAW_DIR", raw_dir),
+        patch("youtubemetadata.phases.download.yt_dlp.parse_options") as mock_parse,
+        patch("youtubemetadata.phases.download.yt_dlp.YoutubeDL") as mock_ydl,
+    ):
+        mock_parse.return_value = (MagicMock(), MagicMock(), [], {})
+        download_phase.phase_download(_resolution())
+
+    mock_ydl.assert_not_called()
