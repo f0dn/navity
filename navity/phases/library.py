@@ -15,6 +15,7 @@ from navity.keys import cache_key
 from navity.migrations import prepare_library
 from navity.models import PlaylistResolution, TrackEntry
 from navity.paths import RAW_DIR, find_cover
+from navity.progress import ProgressTracker
 from navity.services import is_music_video
 
 logger = logging.getLogger(__name__)
@@ -198,61 +199,47 @@ def _entry_library_path(library: Path, entry: TrackEntry) -> Path:
     )
 
 
-def phase_library(resolution: PlaylistResolution, library_path: str | Path) -> Path:
+def phase_library(
+    resolution: PlaylistResolution,
+    library_path: str | Path,
+    progress: ProgressTracker | None = None,
+) -> Path:
     """Write the resolved tracks into a Navidrome-compatible library.
 
     Creates an ``artist / album / song`` directory structure under ``library_path`` and
     copies + tags the downloaded audio tracks accordingly (Navidrome tag mapping).
     """
     lib = prepare_library(library_path)
+    tracker = progress or ProgressTracker()
+    stage = tracker.stage("Library", len(resolution.tracks))
 
-    logger.info("")
-    logger.info("%s", "=" * 60)
-    logger.info("PHASE 4 — Write library  (%d tracks)", len(resolution.tracks))
-    logger.info("%s", "=" * 60)
-
-    written = 0
-    skipped = 0
-    n = len(resolution.tracks)
-    for i, entry in enumerate(resolution.tracks, 1):
-        if not entry.isAvailable:
-            skipped += 1
-            logger.info("  [%d/%d] ⏭  %s  (unavailable)", i, n, entry.title)
-            continue
-        if (entry.isMusicVideo or is_music_video(entry)) and not entry.musicVideoOf:
-            # Music video → audio track could not be resolved, nothing to save.
-            skipped += 1
-            logger.info("  [%d/%d] ⏭  %s  (music video not resolved)", i, n, entry.title)
-            continue
-        if not entry.videoId:
-            skipped += 1
-            logger.info("  [%d/%d] ⏭  %s  (no video id)", i, n, entry.title)
-            continue
-        raw_track_dir = RAW_DIR / cache_key(entry.videoId)
-        src_file = raw_track_dir / "audio.m4a"
-        if not src_file.is_file():
-            skipped += 1
-            logger.info("  [%d/%d] ⏭  %s  (not downloaded)", i, n, entry.title)
-            continue
-        # yt-dlp wrote the pulled album art next to the audio (audio.m4a → audio.webp).
-        cover_file = find_cover(raw_track_dir)
-
-        dest = _entry_library_path(lib, entry)
+    for entry in resolution.tracks:
+        stage.set_detail(entry.title or entry.videoId or "unknown")
         try:
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src_file, dest)
-        except OSError as exc:
-            skipped += 1
-            logger.error("  [%d/%d] ✗ %s  %s", i, n, entry.title, exc)
-            continue
-        _tag_and_embed(dest, _tag_values(entry), cover_file)
-        written += 1
-        logger.info("  [%d/%d] ✓ %s  (%s)", i, n, entry.title, entry.videoId)
+            if not entry.isAvailable:
+                continue
+            if (entry.isMusicVideo or is_music_video(entry)) and not entry.musicVideoOf:
+                # Music video → audio track could not be resolved, nothing to save.
+                continue
+            if not entry.videoId:
+                continue
+            raw_track_dir = RAW_DIR / cache_key(entry.videoId)
+            src_file = raw_track_dir / "audio.m4a"
+            if not src_file.is_file():
+                continue
+            # yt-dlp wrote the pulled album art next to the audio (audio.m4a → audio.webp).
+            cover_file = find_cover(raw_track_dir)
 
-    logger.info(
-        "Navidrome library written → %s  (%d track(s), %d skipped)",
-        lib,
-        written,
-        skipped,
-    )
+            dest = _entry_library_path(lib, entry)
+            try:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src_file, dest)
+            except OSError as exc:
+                logger.error("%s: %s", entry.title, exc)
+                continue
+            if not _tag_and_embed(dest, _tag_values(entry), cover_file):
+                logger.warning("%s: tags could not be written", entry.title)
+        finally:
+            stage.advance()
+
     return lib

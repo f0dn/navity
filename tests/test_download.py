@@ -197,3 +197,65 @@ def test_download_redownloads_when_cover_is_missing(tmp_path: Path) -> None:
         mock_ydl.return_value.__enter__.return_value = instance
         download_phase.phase_download(_resolution())
     assert mock_ydl.call_count == 1
+
+
+def test_download_hides_yt_dlp_output_with_capture_logger(tmp_path: Path) -> None:
+    raw_dir = tmp_path / "raw"
+    with (
+        patch("navity.phases.download.RAW_DIR", raw_dir),
+        patch("navity.phases.download.yt_dlp.parse_options") as mock_parse,
+        patch("navity.phases.download.yt_dlp.YoutubeDL") as mock_ydl,
+    ):
+        mock_parse.return_value = (MagicMock(), MagicMock(), [], {})
+        instance = MagicMock()
+        mock_ydl.return_value.__enter__.return_value = instance
+        download_phase.phase_download(_resolution())
+
+    opts = mock_ydl.call_args.args[0]
+    assert opts["quiet"] is True
+    assert opts["no_warnings"] is True
+    assert opts["noprogress"] is True
+    capture = opts["logger"]
+    capture.debug("[download] progress")
+    capture.info("normal output")
+    capture.warning("Warning: something")
+    assert capture.messages == ["Warning: something"]
+
+
+def test_download_logs_only_failed_song_with_yt_dlp_message(tmp_path: Path, caplog) -> None:
+    raw_dir = tmp_path / "raw"
+    resolution = PlaylistResolution(
+        playlistId="PLabc",
+        playlistTitle="Test",
+        totalTracks=2,
+        uniqueAlbums=1,
+        tracks=[
+            TrackEntry(index=1, videoId="good", title="Good Song", isAvailable=True),
+            TrackEntry(index=2, videoId="bad", title="Bad Song", isAvailable=True),
+        ],
+    )
+    instances = [MagicMock(), MagicMock()]
+
+    def fail_download(url):
+        capture = mock_ydl.call_args_list[1].args[0]["logger"]
+        capture.error("ERROR: Video unavailable")
+        raise RuntimeError("download exploded")
+
+    instances[1].download.side_effect = fail_download
+    with (
+        patch("navity.phases.download.RAW_DIR", raw_dir),
+        patch("navity.phases.download.yt_dlp.parse_options") as mock_parse,
+        patch("navity.phases.download.yt_dlp.YoutubeDL") as mock_ydl,
+        caplog.at_level("INFO", logger="navity.phases.download"),
+    ):
+        mock_parse.return_value = (MagicMock(), MagicMock(), [], {})
+        mock_ydl.return_value.__enter__.side_effect = instances
+        download_phase.phase_download(resolution)
+
+    records = [r for r in caplog.records if r.name == "navity.phases.download"]
+    messages = [r.getMessage() for r in records]
+    assert any(
+        "Bad Song: download failed" in message and "ERROR: Video unavailable" in message
+        for message in messages
+    )
+    assert not any("Good Song" in message for message in messages)

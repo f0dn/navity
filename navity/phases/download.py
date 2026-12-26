@@ -9,9 +9,34 @@ from navity.errors import DownloadError
 from navity.keys import cache_key
 from navity.models import PlaylistResolution, TrackEntry
 from navity.paths import RAW_DIR, find_cover
+from navity.progress import ProgressTracker
 from navity.services import is_music_video
 
 logger = logging.getLogger(__name__)
+
+
+class _YtDlpLogger:
+    """Capture yt-dlp warnings/errors and hide its normal output."""
+
+    def __init__(self) -> None:
+        self.messages: list[str] = []
+
+    def debug(self, message: str) -> None:
+        pass
+
+    def info(self, message: str) -> None:
+        pass
+
+    def warning(self, message: str) -> None:
+        self._add(message)
+
+    def error(self, message: str) -> None:
+        self._add(message)
+
+    def _add(self, message: str) -> None:
+        text = str(message).strip()
+        if text:
+            self.messages.append(text)
 
 
 def _yt_dlp_options() -> dict:
@@ -33,17 +58,16 @@ def _is_unresolved_music_video(entry: TrackEntry) -> bool:
     return (entry.isMusicVideo or is_music_video(entry)) and not entry.musicVideoOf
 
 
-def phase_download(resolution: PlaylistResolution) -> PlaylistResolution:
+def phase_download(
+    resolution: PlaylistResolution, progress: ProgressTracker | None = None
+) -> PlaylistResolution:
     n = len(resolution.tracks)
+    tracker = progress or ProgressTracker()
+    stage = tracker.stage("Download", n)
     try:
         RAW_DIR.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise DownloadError(f"Could not create downloads directory {RAW_DIR}: {exc}") from exc
-
-    logger.info("")
-    logger.info("%s", "=" * 60)
-    logger.info("PHASE 3 — Download audio  (%d tracks)", n)
-    logger.info("%s", "=" * 60)
 
     # Start from yt-dlp's parsed options (which auto-load the user's own config) and
     # apply our download essentials on top.
@@ -71,43 +95,49 @@ def phase_download(resolution: PlaylistResolution) -> PlaylistResolution:
     )
     base_opts["postprocessors"] = postprocessors
 
-    for i, tr in enumerate(resolution.tracks, 1):
-        vid = tr.videoId
-        if not vid:
-            logger.warning("  [%d/%d] ⏭  %s  (no video id)", i, n, tr.title)
-            continue
-        track_dir = RAW_DIR / cache_key(vid)
-        audio_f = track_dir / "audio.m4a"
-
-        if audio_f.exists() and find_cover(track_dir) is not None:
-            logger.info("  [%d/%d] ⏭  %s  (cached)", i, n, tr.title)
-            continue
-        if not tr.isAvailable:
-            logger.info("  [%d/%d] ⏭  %s  (unavailable)", i, n, tr.title)
-            continue
-        if _is_unresolved_music_video(tr):
-            # We only ever save actual audio tracks (ATVs); music videos themselves are skipped.
-            logger.info(
-                "  [%d/%d] ⏭  %s  (music video → audio track %s not resolved)",
-                i,
-                n,
-                tr.title,
-                tr.musicVideoOf or vid,
-            )
-            continue
-
+    for tr in resolution.tracks:
+        stage.set_detail(tr.title or tr.videoId or "unknown")
         try:
-            track_dir.mkdir(parents=True, exist_ok=True)
-        except OSError as exc:
-            logger.error("  [%d/%d] ✗ %s  %s", i, n, tr.title, exc)
-            continue
-        url = f"https://www.youtube.com/watch?v={vid}"
-        ydl_opts = {**base_opts, "outtmpl": str(track_dir / "audio.%(ext)s")}
-        try:
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                ydl.download([url])
-            logger.info("  [%d/%d] ✓ %s", i, n, tr.title)
-        except Exception as exc:
-            logger.error("  [%d/%d] ✗ %s  %s", i, n, tr.title, exc)
+            vid = tr.videoId
+            if not vid:
+                logger.warning("%s: no video id", tr.title)
+                continue
+            track_dir = RAW_DIR / cache_key(vid)
+            audio_f = track_dir / "audio.m4a"
+
+            if audio_f.exists() and find_cover(track_dir) is not None:
+                continue
+            if not tr.isAvailable:
+                logger.warning("%s: unavailable", tr.title)
+                continue
+            if _is_unresolved_music_video(tr):
+                # We only ever save actual audio tracks (ATVs); music videos themselves
+                # are skipped.
+                logger.warning("%s: music video not resolved to an audio track", tr.title)
+                continue
+
+            try:
+                track_dir.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                logger.error("%s: %s", tr.title, exc)
+                continue
+            url = f"https://www.youtube.com/watch?v={vid}"
+            ydl_logger = _YtDlpLogger()
+            ydl_opts = {
+                **base_opts,
+                "outtmpl": str(track_dir / "audio.%(ext)s"),
+                "logger": ydl_logger,
+                "quiet": True,
+                "no_warnings": True,
+                "noprogress": True,
+            }
+            try:
+                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                    ydl.download([url])
+            except Exception as exc:
+                details = "; ".join(ydl_logger.messages) if ydl_logger.messages else str(exc)
+                logger.error("%s: download failed: %s", tr.title, details)
+        finally:
+            stage.advance()
 
     return resolution

@@ -19,8 +19,9 @@ def configure_logging(
     handler = RichHandler(
         console=console or Console(stderr=True),
         show_time=False,
+        show_level=False,
         show_path=False,
-        markup=True,
+        markup=False,
         rich_tracebacks=True,
     )
     handler.setFormatter(logging.Formatter("%(message)s"))

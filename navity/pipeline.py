@@ -19,6 +19,7 @@ from rich.console import Console
 from navity.errors import NavityError
 from navity.log import configure_logging
 from navity.phases import download, library, resolve
+from navity.progress import ProgressTracker, make_progress
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -45,17 +46,20 @@ def build_parser() -> argparse.ArgumentParser:
 def run(argv: list[str] | None = None) -> None:
     parser = build_parser()
     args = parser.parse_args(argv)
-    logger = configure_logging(verbose=args.verbose > 0)
-    console = Console()
+    console = Console(stderr=True)
+    logger = configure_logging(verbose=args.verbose > 0, console=console)
 
     try:
         if not args.url or not args.library_path:
             parser.error("url and library_path are required")
 
-        resolution = resolve.phase_resolve(args.url)
-        download.phase_download(resolution)
-        lib = library.phase_library(resolution, args.library_path)
-        console.print(f"\nNavidrome library written → {lib}")
+        progress = make_progress(console)
+        tracker = ProgressTracker(progress)
+        with progress:
+            resolution = resolve.phase_resolve(args.url, progress=tracker)
+            download.phase_download(resolution, progress=tracker)
+            lib = library.phase_library(resolution, args.library_path, progress=tracker)
+        Console().print(f"Navidrome library written → {lib}")
     except NavityError as exc:
         logger.error("Error: %s", exc)
         raise SystemExit(1) from None

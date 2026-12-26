@@ -15,6 +15,7 @@ from navity.models import (
     TrackEntry,
 )
 from navity.normalize import normalize, normalize_title, split_album_version
+from navity.progress import ProgressTracker, Stage
 from navity.services import YouTubeMusicService, is_music_video
 from navity.utils import extract_playlist_id, extract_video_id
 
@@ -44,36 +45,34 @@ class ResolvedInput:
     forced_album_id: str | None = None
 
 
-def _fetch_albums(svc: YouTubeMusicService, album_ids: set[str]) -> AlbumFetch:
+def _fetch_albums(
+    svc: YouTubeMusicService, album_ids: set[str], stage: Stage | None = None
+) -> AlbumFetch:
     """Fetch every album of ``album_ids`` (skipping failures) plus their audio tracks."""
+    stage = stage or Stage()
     result = AlbumFetch()
     ordered_ids = sorted(album_ids)
-    for i, aid in enumerate(ordered_ids, 1):
+    for aid in ordered_ids:
+        stage.set_detail(f"album {aid}")
         try:
-            album = svc.get_album(aid)
-            result.albums[aid] = album
-            artists = ", ".join(a.name or "" for a in album.artists if a.name)
-            logger.info(
-                "  [%d/%d] %s %s  %s — %s",
-                i,
-                len(ordered_ids),
-                "✓",
-                aid,
-                album.title or "Unknown",
-                artists,
-            )
+            result.albums[aid] = svc.get_album(aid)
         except Exception as exc:
             result.albums[aid] = None
-            logger.error("  [%d/%d] ✗ %s  %s", i, len(ordered_ids), aid, exc)
+            logger.error("Album %s could not be fetched: %s", aid, exc)
+        finally:
+            stage.advance()
 
-    for aid, album in sorted(result.albums.items()):
-        if album is None:
-            continue
+    playable = [(aid, album) for aid, album in sorted(result.albums.items()) if album is not None]
+    stage.add_total(len(playable))
+    for aid, album in playable:
+        stage.set_detail(f"tracks for {aid}")
         try:
             ats = svc.get_album_audio_tracks(album)
         except Exception as exc:
-            logger.warning("  ✗ %s  audio playlist failed, using album tracks: %s", aid, exc)
+            logger.warning("Album %s audio playlist failed, using album tracks: %s", aid, exc)
             ats = list(album.tracks)
+        finally:
+            stage.advance()
         result.album_track_lists[aid] = ats
         for at in ats:
             if at.videoId:
@@ -109,7 +108,6 @@ def _resolve_input(svc: YouTubeMusicService, playlist_url: str) -> ResolvedInput
         except Exception as exc:
             raise ResolveError(f"Could not fetch playlist {playlist_id}: {exc}") from exc
         resolved.playlist = playlist
-        logger.info("resolving playlist: %s (%s)", playlist.title or "Unknown", playlist_id)
         resolved.tracks = playlist.tracks
         return resolved
 
@@ -139,7 +137,6 @@ def _resolve_input(svc: YouTubeMusicService, playlist_url: str) -> ResolvedInput
             raise ResolveError(f"Could not fetch album {album_segment}")
 
     if album is not None and album.id:
-        logger.info("resolving song album: %s (%s)", album.title or "Unknown", album.id)
         resolved.album = album
         resolved.forced_album_id = album.id
         try:
@@ -149,7 +146,6 @@ def _resolve_input(svc: YouTubeMusicService, playlist_url: str) -> ResolvedInput
             audio_tracks = list(album.tracks)
         resolved.tracks = [t for t in audio_tracks if t and t.videoId]
     else:
-        logger.info("resolving song: %s", song_video_id or playlist_url)
         resolved.tracks = [Track(videoId=song_video_id or None, title=song_video_id or "Unknown")]
     return resolved
 
@@ -182,13 +178,13 @@ def _swap_music_video(
         return track, vid, None, False
     related = svc.get_music_video_audio(vid, t.title, t.artists[0].name if t.artists else None)
     if related is None or not related.videoId:
-        logger.info("  ♪ music video %s (%s) could not be resolved to an audio track", vid, t.title)
+        logger.debug("%s: music video %s could not be resolved to an audio track", t.title, vid)
         return track, vid, None, False
     audio_vid = related.videoId
     if audio_vid != vid and audio_vid in processed:
-        logger.info("  ⏭  %s  (audio track %s already resolved)", t.title, audio_vid)
+        logger.debug("%s: audio track %s already resolved", t.title, audio_vid)
         return related, audio_vid, vid, True
-    logger.info("  ♪ music video → audio track  %s  %s  →  %s", vid, t.title, audio_vid)
+    logger.debug("%s: music video %s → audio track %s", t.title, vid, audio_vid)
     return related, audio_vid, vid, False
 
 
@@ -222,14 +218,14 @@ def _track_number_for(
 
 
 def _fetch_credits(
-    svc: YouTubeMusicService, sid: str, audio_vid: str, idx: int, total: int
+    svc: YouTubeMusicService, sid: str, title: str | None, audio_vid: str
 ) -> SongCredits | None:
     if not sid:
         return None
     try:
         credits = svc.get_song(sid)
     except Exception as exc:
-        logger.error("  [%d/%d] ✗ song %s  %s", idx, total, audio_vid, exc)
+        logger.error("%s: could not fetch credits: %s", title or audio_vid, exc)
         return None
     return credits if isinstance(credits, SongCredits) else None
 
@@ -276,7 +272,7 @@ def _build_entry(
     track_no = _track_number_for(entry_album, aid, fetched, audio_vid, vid, src.title)
 
     sid = src.creditsBrowseId or t.creditsBrowseId or audio_vid or ""
-    song_credits = _fetch_credits(svc, sid, audio_vid, idx, total)
+    song_credits = _fetch_credits(svc, sid, src.title or t.title, audio_vid)
 
     # A track can list a single artist while the song credits list several
     # (e.g. "Empire State of Mind" — Jay-Z + Alicia Keys); prefer the credits then.
@@ -327,7 +323,9 @@ def _build_entry(
 
 
 def phase_resolve(
-    playlist_url: str, service: YouTubeMusicService | None = None
+    playlist_url: str,
+    service: YouTubeMusicService | None = None,
+    progress: ProgressTracker | None = None,
 ) -> PlaylistResolution:
     """Collect all albums of a playlist and save every song of every resolved album.
 
@@ -338,6 +336,9 @@ def phase_resolve(
     Music videos encountered along the way are swapped for their actual audio track.
     """
     svc = service or YouTubeMusicService()
+    tracker = progress or ProgressTracker()
+    stage = tracker.stage("Resolve", 0)
+    stage.set_detail("fetching playlist / album")
     resolved = _resolve_input(svc, playlist_url)
     playlist_id = resolved.playlist_id
 
@@ -349,16 +350,11 @@ def phase_resolve(
             if isinstance(t.album, AlbumRef) and t.album.id:
                 album_ids.add(t.album.id)
 
-    logger.info("")
-    logger.info("%s", "=" * 60)
-    logger.info("PHASE 1 — Resolve albums  (%d album(s))", len(album_ids))
-    logger.info("%s", "=" * 60)
-
-    fetched = _fetch_albums(svc, album_ids)
-    logger.info("")
-    logger.info("Resolving tracks from albums  (%d album(s))", len(album_ids))
+    stage.set_total(len(album_ids))
+    fetched = _fetch_albums(svc, album_ids, stage)
 
     sources = _collect_sources(resolved.tracks, album_ids, fetched)
+    stage.add_total(len(sources))
 
     entries: list[TrackEntry] = []
     processed: set[str] = set()
@@ -367,57 +363,45 @@ def phase_resolve(
     for idx, t in enumerate(sources, 1):
         vid = t.videoId
         if not vid or vid in processed:
+            stage.advance()
             continue
+        stage.set_detail(t.title or vid)
         processed.add(vid)
-        logger.info("  [%d/%d] ✓ %s  (%s)", idx, total, t.title, vid)
-        track = fetched.album_tracks.get(vid) or t
-        is_music = is_music_video(track)
-        src, audio_vid, music_video_of, skipped = _swap_music_video(svc, t, track, vid, processed)
-        if skipped:
-            continue
-        if audio_vid:
-            processed.add(audio_vid)
-        entries.append(
-            _build_entry(
-                svc,
-                t,
-                src,
-                audio_vid,
-                music_video_of,
-                is_music,
-                idx,
-                total,
-                fetched,
+        try:
+            track = fetched.album_tracks.get(vid) or t
+            is_music = is_music_video(track)
+            src, audio_vid, music_video_of, skipped = _swap_music_video(
+                svc, t, track, vid, processed
             )
-        )
+            if skipped:
+                continue
+            if audio_vid:
+                processed.add(audio_vid)
+            entries.append(
+                _build_entry(
+                    svc,
+                    t,
+                    src,
+                    audio_vid,
+                    music_video_of,
+                    is_music,
+                    idx,
+                    total,
+                    fetched,
+                )
+            )
+        finally:
+            stage.advance()
 
     source_title = (
         resolved.playlist.title
         if resolved.playlist is not None
         else (resolved.album.title if resolved.album is not None else None)
     )
-    resolution = PlaylistResolution(
+    return PlaylistResolution(
         playlistId=playlist_id or resolved.song_video_id or "unknown",
         playlistTitle=source_title or "Unknown",
         totalTracks=len(entries),
         uniqueAlbums=len(album_ids),
         tracks=entries,
     )
-
-    with_no_album = sum(1 for m in resolution.tracks if m.trackNumber is None)
-    music_vids = sum(1 for m in resolution.tracks if m.isMusicVideo)
-    logger.info("")
-    logger.info(
-        "Resolved  : %d/%d have track numbers",
-        len(resolution.tracks) - with_no_album,
-        len(resolution.tracks),
-    )
-    if with_no_album:
-        logger.warning(
-            "  ⚠  %d tracks missing album/track# (likely singles, uploads, or unavailable)",
-            with_no_album,
-        )
-    if music_vids:
-        logger.info("  ♪  %d track(s) were music videos — swapped for audio tracks", music_vids)
-
-    return resolution

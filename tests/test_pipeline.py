@@ -7,6 +7,7 @@ import pytest
 
 from navity.errors import InvalidInputError
 from navity.pipeline import build_parser, run
+from navity.progress import ProgressTracker
 
 
 def test_parser_accepts_any_youtube_url_and_library() -> None:
@@ -27,9 +28,12 @@ def test_run_resolves_downloads_and_writes_library(capsys) -> None:
     ):
         run(["https://www.youtube.com/playlist?list=PLabc", "/tmp/navidrome-library"])
 
-    mock_resolve.assert_called_once_with("https://www.youtube.com/playlist?list=PLabc")
-    mock_download.assert_called_once_with(resolution)
-    mock_library.assert_called_once_with(resolution, "/tmp/navidrome-library")
+    mock_resolve.assert_called_once()
+    assert mock_resolve.call_args.args == ("https://www.youtube.com/playlist?list=PLabc",)
+    tracker = mock_resolve.call_args.kwargs["progress"]
+    assert isinstance(tracker, ProgressTracker)
+    mock_download.assert_called_once_with(resolution, progress=tracker)
+    mock_library.assert_called_once_with(resolution, "/tmp/navidrome-library", progress=tracker)
     assert "Navidrome library written" in capsys.readouterr().out
 
 
