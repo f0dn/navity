@@ -23,3 +23,15 @@ class LibraryError(NavityError):
 
 class MigrationError(NavityError):
     """A cache or library migration failed."""
+
+
+class QueueError(NavityError):
+    """A queue operation could not be completed."""
+
+
+class ServiceError(NavityError):
+    """The background worker or systemd service could not be managed."""
+
+
+class ConfigError(NavityError):
+    """The service configuration is missing or invalid."""

@@ -1,0 +1,17 @@
+[Unit]
+Description=Navity YouTube Music download queue worker
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/env navity worker
+Restart=on-failure
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+# Library path configured by `navity service install <library_path>`;
+# uncomment to run this template without a config file.
+# Environment=NAVITY_LIBRARY_PATH=/path/to/navidrome/library
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,168 @@
+"""Tests for the background queue worker."""
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from navity.config import save_config
+from navity.errors import ConfigError, ResolveError, ServiceError
+from navity.queue import QueueStore, acquire_worker_lock, release_worker_lock
+from navity.worker import execute_job, run_worker
+
+
+def make_store(tmp_path, *, configure: bool = True) -> QueueStore:
+    store = QueueStore(
+        tmp_path / "queue.json",
+        lock_path=tmp_path / "queue.lock",
+        wake_path=tmp_path / "wake.fifo",
+        worker_lock_path=tmp_path / "worker.lock",
+        config_path=tmp_path / "config.json",
+    )
+    if configure:
+        save_config("/tmp/lib", store.config_path)
+    return store
+
+
+def fake_resolution(title="Album", total=2):
+    return SimpleNamespace(
+        playlistTitle=title,
+        totalTracks=total,
+        tracks=[SimpleNamespace(videoId="a"), SimpleNamespace(videoId="b")][:total],
+    )
+
+
+def test_worker_once_processes_all_queued_jobs(tmp_path, monkeypatch) -> None:
+    store = make_store(tmp_path)
+    first = store.add_job("https://example.com/1")
+    second = store.add_job("https://example.com/2")
+    calls = []
+    resolution = fake_resolution()
+
+    monkeypatch.setattr(
+        "navity.worker.resolve.phase_resolve",
+        lambda url, progress=None: calls.append(("resolve", url)) or resolution,
+    )
+    monkeypatch.setattr(
+        "navity.worker.download.phase_download",
+        lambda res, progress=None: calls.append(("download", res)),
+    )
+    monkeypatch.setattr(
+        "navity.worker.library.phase_library",
+        lambda res, lib, progress=None: calls.append(("library", lib)) or Path(lib),
+    )
+
+    processed = run_worker(store, once=True)
+    assert processed == 2
+    assert calls == [
+        ("resolve", "https://example.com/1"),
+        ("download", resolution),
+        ("library", "/tmp/lib"),
+        ("resolve", "https://example.com/2"),
+        ("download", resolution),
+        ("library", "/tmp/lib"),
+    ]
+    for job_id in (first.id, second.id):
+        job = store.get_job(job_id)
+        assert job.status == "completed"
+        assert job.stage == "done"
+        assert job.title == "Album"
+        assert job.total_tracks == 2
+        assert job.error is None
+        assert job.finished_at is not None
+
+
+def test_worker_once_returns_zero_when_queue_empty(tmp_path) -> None:
+    assert run_worker(make_store(tmp_path), once=True) == 0
+
+
+def test_worker_requires_configured_library(tmp_path, monkeypatch) -> None:
+    store = make_store(tmp_path, configure=False)
+    store.add_job("https://example.com/1")
+    with pytest.raises(ConfigError, match="No library path configured"):
+        run_worker(store, once=True)
+
+
+def test_worker_reads_updated_library_path_per_job(tmp_path, monkeypatch) -> None:
+    store = make_store(tmp_path)
+    store.add_job("https://example.com/1")
+    resolution = fake_resolution()
+    seen = []
+    monkeypatch.setattr(
+        "navity.worker.resolve.phase_resolve", lambda url, progress=None: resolution
+    )
+    monkeypatch.setattr("navity.worker.download.phase_download", lambda res, progress=None: None)
+    monkeypatch.setattr(
+        "navity.worker.library.phase_library",
+        lambda res, lib, progress=None: seen.append(lib) or Path(lib),
+    )
+    save_config("/tmp/new-library", store.config_path)
+    run_worker(store, once=True)
+    assert seen == ["/tmp/new-library"]
+
+
+def test_execute_job_records_navity_error(tmp_path, monkeypatch) -> None:
+    store = make_store(tmp_path)
+    job = store.add_job("https://example.com/1")
+    claimed = store.claim_next_job()
+    assert claimed.id == job.id
+
+    def fail(url, progress=None):
+        raise ResolveError("could not resolve")
+
+    monkeypatch.setattr("navity.worker.resolve.phase_resolve", fail)
+    final = execute_job(claimed, store)
+    assert final.status == "failed"
+    assert final.error == "could not resolve"
+    assert final.stage == "failed"
+    assert final.finished_at is not None
+
+
+def test_execute_job_records_unexpected_error(tmp_path, monkeypatch) -> None:
+    store = make_store(tmp_path)
+    store.add_job("https://example.com/1")
+    claimed = store.claim_next_job()
+
+    def boom(url, progress=None):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("navity.worker.resolve.phase_resolve", boom)
+    final = execute_job(claimed, store)
+    assert final.status == "failed"
+    assert final.error == "Unexpected error: boom"
+
+
+def test_worker_recovers_interrupted_job_on_start(tmp_path, monkeypatch) -> None:
+    store = make_store(tmp_path)
+    job = store.add_job("https://example.com/1")
+    store.claim_next_job()  # simulate a crash while running
+    resolution = fake_resolution()
+
+    monkeypatch.setattr(
+        "navity.worker.resolve.phase_resolve", lambda url, progress=None: resolution
+    )
+    monkeypatch.setattr("navity.worker.download.phase_download", lambda res, progress=None: None)
+    monkeypatch.setattr(
+        "navity.worker.library.phase_library",
+        lambda res, lib, progress=None: Path(lib),
+    )
+
+    assert run_worker(store, once=True) == 1
+    final = store.get_job(job.id)
+    assert final.status == "completed"
+    assert final.attempts == 2
+
+
+def test_worker_rejects_second_instance(tmp_path) -> None:
+    store = make_store(tmp_path)
+    fd = acquire_worker_lock(store.worker_lock_path)
+    try:
+        with pytest.raises(ServiceError, match="already running"):
+            run_worker(store, once=True)
+    finally:
+        release_worker_lock(fd)
+
+
+def test_worker_rejects_non_positive_poll_interval(tmp_path) -> None:
+    with pytest.raises(Exception, match="poll interval"):
+        run_worker(make_store(tmp_path), poll_interval=0)

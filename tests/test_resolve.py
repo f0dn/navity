@@ -696,3 +696,31 @@ def test_resolve_matches_second_album_track_number_by_title() -> None:
     saved = {t.videoId: t for t in resolution.tracks}
     assert saved["s1-audio"].trackNumber == 1
     assert saved["s1b-audio"].trackNumber == 2
+
+
+def test_resolve_song_url_with_radio_list_param_still_expands_album() -> None:
+    """A watch URL copied from the player includes a list=RD... parameter; the song's
+    album must win over that radio playlist."""
+
+    class WatchListService(TwoAlbumService):
+        def get_playlist(self, playlist_id: str):
+            raise AssertionError("watch URL with a list param must resolve as a song")
+
+    resolution = resolve_phase.phase_resolve(
+        "https://music.youtube.com/watch?v=s1&list=RDAMVMabcdef",
+        service=WatchListService(),
+    )
+    assert {t.videoId for t in resolution.tracks} == {"s1", "s1b"}
+    assert resolution.playlistTitle == "Album A"
+
+
+def test_resolve_short_song_url_with_list_param_expands_album() -> None:
+    class WatchListService(TwoAlbumService):
+        def get_playlist(self, playlist_id: str):
+            raise AssertionError("youtu.be song URL must resolve as a song")
+
+    resolution = resolve_phase.phase_resolve(
+        "https://youtu.be/s1?list=RDAMVMabcdef",
+        service=WatchListService(),
+    )
+    assert {t.videoId for t in resolution.tracks} == {"s1", "s1b"}

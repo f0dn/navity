@@ -7,7 +7,7 @@ and is versioned so future layout changes can migrate older caches forward.
 import os
 from pathlib import Path
 
-from platformdirs import user_cache_dir
+from platformdirs import user_cache_dir, user_state_dir
 
 CACHE_SCHEMA_VERSION = 2
 CACHE_VERSION_FILE = "version"
@@ -15,6 +15,15 @@ CACHE_VERSION_FILE = "version"
 # platformdirs uses $XDG_CACHE_HOME on Linux, ~/Library/Caches on macOS, ...
 CACHE_ROOT = Path(user_cache_dir("navity"))
 CACHE_DIR = CACHE_ROOT / f"v{CACHE_SCHEMA_VERSION}"
+
+# Persistent background queue state (systemd worker + CLI operations). Kept separate
+# from the throw-away cache so clearing the cache never loses queued downloads.
+STATE_ROOT = Path(os.environ.get("NAVITY_STATE_DIR") or user_state_dir("navity"))
+QUEUE_FILE = STATE_ROOT / "queue.json"
+QUEUE_LOCK_FILE = STATE_ROOT / "queue.lock"
+WORKER_LOCK_FILE = STATE_ROOT / "worker.lock"
+WAKE_FIFO = STATE_ROOT / "wake.fifo"
+SERVICE_CONFIG_FILE = STATE_ROOT / "config.json"
 
 # Pre-platformdirs versions always used the XDG-style location, even on macOS/Windows.
 LEGACY_CACHE_ROOT = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "navity"

@@ -96,23 +96,26 @@ def _fetch_albums(
 
 def _resolve_input(svc: YouTubeMusicService, playlist_url: str) -> ResolvedInput:
     resolved = ResolvedInput()
-    try:
-        playlist_id = extract_playlist_id(playlist_url)
-    except ValueError:
-        playlist_id = None
-
-    if playlist_id is not None:
-        resolved.playlist_id = playlist_id
+    # A song URL frequently carries a ``list=RD...`` / mix query parameter (for
+    # example when copied from the YouTube Music player).  The video id must win over
+    # that list parameter: a song resolves to its album, not to a radio playlist.
+    song_video_id = extract_video_id(playlist_url) or ""
+    if not song_video_id:
         try:
-            playlist = svc.get_playlist(playlist_id)
-        except Exception as exc:
-            raise ResolveError(f"Could not fetch playlist {playlist_id}: {exc}") from exc
-        resolved.playlist = playlist
-        resolved.tracks = playlist.tracks
-        return resolved
+            playlist_id = extract_playlist_id(playlist_url)
+        except ValueError:
+            playlist_id = None
+        if playlist_id is not None:
+            resolved.playlist_id = playlist_id
+            try:
+                playlist = svc.get_playlist(playlist_id)
+            except Exception as exc:
+                raise ResolveError(f"Could not fetch playlist {playlist_id}: {exc}") from exc
+            resolved.playlist = playlist
+            resolved.tracks = playlist.tracks
+            return resolved
 
     # Any other YouTube URL (song / album / bare video): a song resolves to its album.
-    song_video_id = extract_video_id(playlist_url) or ""
     resolved.song_video_id = song_video_id
     album: Album | None = None
     if song_video_id:
