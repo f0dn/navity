@@ -171,12 +171,9 @@ def wait_for_wake(fd: int | None, timeout: float) -> None:
 
 # ─── worker process lock ────────────────────────────────────────────────
 
-_worker_lock_fd: int | None = None
-
 
 def acquire_worker_lock(lock_path: Path | None = None) -> int:
     """Acquire the singleton worker lock and return its file descriptor."""
-    global _worker_lock_fd
     path = lock_path or paths.WORKER_LOCK_FILE
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -188,20 +185,14 @@ def acquire_worker_lock(lock_path: Path | None = None) -> int:
     except OSError:
         os.close(fd)
         raise ServiceError("Another Navity worker is already running") from None
-    _worker_lock_fd = fd
     return fd
 
 
-def release_worker_lock(fd: int | None = None) -> None:
-    global _worker_lock_fd
-    target = fd if fd is not None else _worker_lock_fd
-    _worker_lock_fd = None
-    if target is None:
-        return
+def release_worker_lock(fd: int) -> None:
     try:
-        fcntl.flock(target, fcntl.LOCK_UN)
+        fcntl.flock(fd, fcntl.LOCK_UN)
     finally:
-        os.close(target)
+        os.close(fd)
 
 
 def worker_is_running(lock_path: Path | None = None) -> bool:

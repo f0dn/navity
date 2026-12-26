@@ -1,6 +1,7 @@
 """Phase 1 — resolve a playlist into album-backed song metadata."""
 
 from navity.models import Album, CreditSection, Playlist, SongCredits, Track
+from navity.normalize import normalize_title, split_album_version
 from navity.phases import resolve as resolve_phase
 
 
@@ -317,24 +318,24 @@ def test_resolve_uses_song_credits_for_multiple_artists() -> None:
 
 
 def test_album_version_detection() -> None:
-    assert resolve_phase._split_album_version("Song (Deluxe Version)") == ("Deluxe", "Song")
-    assert resolve_phase._split_album_version("Song (Remastered)") == ("Remastered", "Song")
-    assert resolve_phase._split_album_version("Song") == (None, "Song")
-    assert resolve_phase._split_album_version(None) == (None, "")
+    assert split_album_version("Song (Deluxe Version)") == ("Deluxe", "Song")
+    assert split_album_version("Song (Remastered)") == ("Remastered", "Song")
+    assert split_album_version("Song") == (None, "Song")
+    assert split_album_version(None) == (None, "")
     # parentheticals without a version tag are kept as-is
-    assert resolve_phase._split_album_version("Song (Night)") == (None, "Song (Night)")
-    assert resolve_phase._split_album_version("Song (Single Version)") == ("Single", "Song")
+    assert split_album_version("Song (Night)") == (None, "Song (Night)")
+    assert split_album_version("Song (Single Version)") == ("Single", "Song")
     # every parenthetical is checked; all are stripped once a version is found
-    assert resolve_phase._split_album_version("Song (Explicit) (Deluxe)") == ("Deluxe", "Song")
-    assert resolve_phase._split_album_version("Song (Night) (Live)") == ("Live", "Song")
+    assert split_album_version("Song (Explicit) (Deluxe)") == ("Deluxe", "Song")
+    assert split_album_version("Song (Night) (Live)") == ("Live", "Song")
 
 
 def test_normalize_title_strips_version_parentheticals_only() -> None:
     # version tags are stripped for fuzzy album-track matching
-    assert resolve_phase._normalize_title("Song (Deluxe Version)") == "song"
-    assert resolve_phase._normalize_title("First Song (Acoustic)") == "firstsong"
+    assert normalize_title("Song (Deluxe Version)") == "song"
+    assert normalize_title("First Song (Acoustic)") == "firstsong"
     # parentheticals without a version tag are kept
-    assert resolve_phase._normalize_title("Song (Night)") == "songnight"
+    assert normalize_title("Song (Night)") == "songnight"
 
 
 def test_resolve_expands_playlist_to_all_album_songs() -> None:
@@ -485,9 +486,9 @@ def test_resolve_skips_duplicate_when_music_video_maps_to_resolved_audio() -> No
 
 
 def test_normalize_title_handles_empty() -> None:
-    assert resolve_phase._normalize_title(None) == ""
-    assert resolve_phase._normalize_title("") == ""
-    assert resolve_phase._normalize_title("  Hello, World! ") == "helloworld"
+    assert normalize_title(None) == ""
+    assert normalize_title("") == ""
+    assert normalize_title("  Hello, World! ") == "helloworld"
 
 
 def test_resolve_offsets_zero_based_track_numbers() -> None:

@@ -17,10 +17,6 @@ class DownloadError(NavityError):
     """Download setup or execution failed."""
 
 
-class LibraryError(NavityError):
-    """Writing to the music library failed."""
-
-
 class MigrationError(NavityError):
     """A cache or library migration failed."""
 

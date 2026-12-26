@@ -12,8 +12,8 @@ def test_stage_without_progress_is_noop() -> None:
     stage.set_total(5)
     stage.add_total(2)
     stage.set_detail("Song")
+    stage.set_detail("Next")
     stage.advance()
-    stage.advance("Next")
 
 
 def test_progress_tracks_three_stages() -> None:
@@ -27,12 +27,16 @@ def test_progress_tracks_three_stages() -> None:
         resolve.add_total(2)
         resolve.advance()
         resolve.advance()
-        resolve.advance("Song")
+        resolve.set_detail("Song")
+        resolve.advance()
         download = tracker.stage("Download", 2)
-        download.advance("First")
-        download.advance("Second")
+        download.set_detail("First")
+        download.advance()
+        download.set_detail("Second")
+        download.advance()
         library = tracker.stage("Library", 1)
-        library.advance("Song")
+        library.set_detail("Song")
+        library.advance()
 
     tasks = progress.tasks
     assert [task.description for task in tasks] == ["Resolve", "Download", "Library"]

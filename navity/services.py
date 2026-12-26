@@ -20,16 +20,12 @@ from navity.normalize import normalize
 logger = logging.getLogger(__name__)
 
 MUSIC_VIDEO_TYPE_OMV = VideoType.OMV.value
-MUSIC_VIDEO_TYPE_UGC = VideoType.UGC.value
 MUSIC_VIDEO_TYPE_ATV = VideoType.ATV.value
 MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC = VideoType.OFFICIAL_SOURCE_MUSIC.value
 
 AUDIO_VIDEO_TYPES = frozenset({MUSIC_VIDEO_TYPE_ATV, MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC})
 
 SPEED = 0.5  # seconds between API calls (be nice to YouTube)
-
-# Backwards-compatible alias.
-_normalize = normalize
 
 
 def is_music_video(track: Track) -> bool:

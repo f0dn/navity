@@ -90,10 +90,10 @@ def run_worker(
         # re-read for each job so re-running `navity service install` updates the target.
         configured_library_path(queue.config_path)
         while True:
+            library_path = configured_library_path(queue.config_path)
             job = queue.claim_next_job()
             if job is not None:
                 processed += 1
-                library_path = configured_library_path(queue.config_path)
                 if show_progress:
                     progress = make_progress(Console(stderr=True))
                     tracker = ProgressTracker(progress)

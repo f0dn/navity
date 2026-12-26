@@ -28,13 +28,10 @@ class Stage:
         if self._progress is not None and self._task_id is not None:
             self._progress.update(self._task_id, detail=escape(detail))
 
-    def advance(self, detail: str | None = None) -> None:
+    def advance(self) -> None:
         if self._progress is None or self._task_id is None:
             return
-        updates = {"advance": 1}
-        if detail is not None:
-            updates["detail"] = escape(detail)
-        self._progress.update(self._task_id, **updates)
+        self._progress.update(self._task_id, advance=1)
 
 
 class ProgressTracker:

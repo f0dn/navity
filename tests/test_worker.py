@@ -83,6 +83,24 @@ def test_worker_requires_configured_library(tmp_path, monkeypatch) -> None:
         run_worker(store, once=True)
 
 
+def test_worker_config_error_does_not_claim_job(tmp_path, monkeypatch) -> None:
+    store = make_store(tmp_path)
+    job = store.add_job("https://example.com/1")
+    calls = 0
+
+    def fail_after_startup(config_path):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return "/tmp/lib"
+        raise ConfigError("config removed")
+
+    monkeypatch.setattr("navity.worker.configured_library_path", fail_after_startup)
+    with pytest.raises(ConfigError, match="config removed"):
+        run_worker(store, once=True)
+    assert store.get_job(job.id).status == "queued"
+
+
 def test_worker_reads_updated_library_path_per_job(tmp_path, monkeypatch) -> None:
     store = make_store(tmp_path)
     store.add_job("https://example.com/1")

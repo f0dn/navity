@@ -186,7 +186,7 @@ def test_phase_library_disambiguates_same_named_albums_by_album_id(tmp_path: Pat
     assert second.is_file()
 
 
-def test_write_tags_sets_navidrome_tags(tmp_path: Path) -> None:
+def test_tag_and_embed_sets_navidrome_tags(tmp_path: Path) -> None:
     fake_mp4_class = type("FakeMP4", (), {"save": MagicMock()})
     tag = fake_mp4_class()
     tag.tags = MagicMock()
@@ -195,7 +195,7 @@ def test_write_tags_sets_navidrome_tags(tmp_path: Path) -> None:
         patch("navity.phases.library.MutagenFile", return_value=tag),
         patch("navity.phases.library.MP4Tag", fake_mp4_class),
     ):
-        ok = library_phase._write_tags(
+        ok = library_phase._tag_and_embed(
             tmp_path / "song.m4a",
             {
                 "title": "Song One",
@@ -207,6 +207,7 @@ def test_write_tags_sets_navidrome_tags(tmp_path: Path) -> None:
                 "yt_album_id": "MPREb_123",
                 "yt_id": "atv1",
             },
+            None,
         )
 
     assert ok is True
@@ -277,13 +278,6 @@ def test_tag_values_keep_multiple_artists() -> None:
     assert values["tracktotal"] == 2
 
 
-def test_display_artist_uses_album_artists_with_fallback() -> None:
-    entry = TrackEntry(index=1, artist="Track Artist", artists=["Track Artist"])
-    assert library_phase._display_artist(entry) == "Track Artist"
-    entry.albumArtist = ["Artist A", "Artist B"]
-    assert library_phase._display_artist(entry) == "Artist A / Artist B"
-
-
 def test_phase_library_embeds_non_webp_cover(tmp_path: Path) -> None:
     lib = tmp_path / "library"
     raw_root = tmp_path / "raw"
@@ -306,7 +300,7 @@ def test_phase_library_embeds_non_webp_cover(tmp_path: Path) -> None:
     assert any(call.args[0] == "covr" for call in tag.tags.__setitem__.call_args_list)
 
 
-def test_embed_cover_writes_apic(tmp_path: Path) -> None:
+def test_tag_and_embed_writes_cover_art(tmp_path: Path) -> None:
     audio = tmp_path / "song.m4a"
     audio.write_bytes(b"fake")
     cover = tmp_path / "art.jpg"
@@ -320,19 +314,16 @@ def test_embed_cover_writes_apic(tmp_path: Path) -> None:
         patch("navity.phases.library.MutagenFile", return_value=tag),
         patch("navity.phases.library.MP4Tag", fake_mp4_class),
     ):
-        ok = library_phase._embed_cover(audio, cover)
+        ok = library_phase._tag_and_embed(audio, {}, cover)
 
     assert ok is True
-    tag.tags.__setitem__.assert_called_once()
-    assert tag.tags.__setitem__.call_args.args[0] == "covr"
+    assert any(call.args[0] == "covr" for call in tag.tags.__setitem__.call_args_list)
     tag.save.assert_called_once()
 
 
-def test_embed_cover_returns_false_without_cover(tmp_path: Path) -> None:
-    audio = tmp_path / "song.m4a"
-    audio.write_bytes(b"fake")
-    assert library_phase._embed_cover(audio, None) is False
-    assert library_phase._embed_cover(audio, tmp_path / "missing.webp") is False
+def test_cover_png_returns_none_without_cover(tmp_path: Path) -> None:
+    assert library_phase._cover_png(None) is None
+    assert library_phase._cover_png(tmp_path / "missing.webp") is None
 
 
 def test_artist_list_falls_back_to_primary_artist() -> None:
@@ -380,17 +371,17 @@ def test_tag_values_maps_all_optional_fields() -> None:
     }
 
 
-def test_write_tags_returns_false_for_non_mp4(tmp_path: Path) -> None:
+def test_tag_and_embed_returns_false_for_non_mp4(tmp_path: Path) -> None:
     with patch("navity.phases.library.MutagenFile", return_value=MagicMock()):
-        assert library_phase._write_tags(tmp_path / "song.m4a", {"title": "x"}) is False
+        assert library_phase._tag_and_embed(tmp_path / "song.m4a", {"title": "x"}, None) is False
 
 
-def test_write_tags_returns_false_when_mutagen_raises(tmp_path: Path) -> None:
+def test_tag_and_embed_returns_false_when_mutagen_raises(tmp_path: Path) -> None:
     with patch("navity.phases.library.MutagenFile", side_effect=RuntimeError("boom")):
-        assert library_phase._write_tags(tmp_path / "song.m4a", {"title": "x"}) is False
+        assert library_phase._tag_and_embed(tmp_path / "song.m4a", {"title": "x"}, None) is False
 
 
-def test_write_tags_returns_false_when_save_raises(tmp_path: Path) -> None:
+def test_tag_and_embed_returns_false_when_save_raises(tmp_path: Path) -> None:
     fake_mp4_class = type("FakeMP4", (), {"save": MagicMock(side_effect=RuntimeError("boom"))})
     tag = fake_mp4_class()
     tag.tags = MagicMock()
@@ -398,10 +389,10 @@ def test_write_tags_returns_false_when_save_raises(tmp_path: Path) -> None:
         patch("navity.phases.library.MutagenFile", return_value=tag),
         patch("navity.phases.library.MP4Tag", fake_mp4_class),
     ):
-        assert library_phase._write_tags(tmp_path / "song.m4a", {"title": "x"}) is False
+        assert library_phase._tag_and_embed(tmp_path / "song.m4a", {"title": "x"}, None) is False
 
 
-def test_write_tags_maps_artist_and_album_artist_from_tag_values(tmp_path: Path) -> None:
+def test_tag_and_embed_maps_artist_and_album_artist_from_tag_values(tmp_path: Path) -> None:
     fake_mp4_class = type("FakeMP4", (), {"save": MagicMock()})
     tag = fake_mp4_class()
     tag.tags = MagicMock()
@@ -417,7 +408,9 @@ def test_write_tags_maps_artist_and_album_artist_from_tag_values(tmp_path: Path)
         patch("navity.phases.library.MutagenFile", return_value=tag),
         patch("navity.phases.library.MP4Tag", fake_mp4_class),
     ):
-        assert library_phase._write_tags(tmp_path / "song.m4a", library_phase._tag_values(entry))
+        assert library_phase._tag_and_embed(
+            tmp_path / "song.m4a", library_phase._tag_values(entry), None
+        )
     tag.tags.__setitem__.assert_any_call(
         "----:com.apple.iTunes:artists", [b"Main Artist", b"Guest"]
     )
@@ -428,7 +421,7 @@ def test_write_tags_maps_artist_and_album_artist_from_tag_values(tmp_path: Path)
     )
 
 
-def test_embed_cover_center_crops_square_png(tmp_path: Path) -> None:
+def test_tag_and_embed_center_crops_square_png(tmp_path: Path) -> None:
     audio = tmp_path / "song.m4a"
     audio.write_bytes(b"fake")
     cover = tmp_path / "art.png"
@@ -444,26 +437,20 @@ def test_embed_cover_center_crops_square_png(tmp_path: Path) -> None:
         patch("navity.phases.library.MutagenFile", return_value=tag),
         patch("navity.phases.library.MP4Tag", fake_mp4_class),
     ):
-        assert library_phase._embed_cover(audio, cover) is True
-    saved = bytes(tag.tags.__setitem__.call_args_list[0].args[1][0])
+        assert library_phase._tag_and_embed(audio, {}, cover) is True
+    cover_call = next(
+        call for call in tag.tags.__setitem__.call_args_list if call.args[0] == "covr"
+    )
+    saved = bytes(cover_call.args[1][0])
     with Image.open(io.BytesIO(saved)) as out:
         assert out.size == (2, 2)
         assert out.getpixel((0, 0)) == (0, 255, 0)
 
 
-def test_embed_cover_returns_false_for_corrupt_image(tmp_path: Path) -> None:
-    audio = tmp_path / "song.m4a"
-    audio.write_bytes(b"fake")
+def test_cover_png_returns_none_for_corrupt_image(tmp_path: Path) -> None:
     cover = tmp_path / "art.jpg"
     cover.write_bytes(b"not an image")
-    fake_mp4_class = type("FakeMP4", (), {"save": MagicMock()})
-    tag = fake_mp4_class()
-    tag.tags = MagicMock()
-    with (
-        patch("navity.phases.library.MutagenFile", return_value=tag),
-        patch("navity.phases.library.MP4Tag", fake_mp4_class),
-    ):
-        assert library_phase._embed_cover(audio, cover) is False
+    assert library_phase._cover_png(cover) is None
 
 
 def test_phase_library_skips_missing_download(tmp_path: Path) -> None:

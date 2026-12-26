@@ -32,18 +32,8 @@ def _album_artist_list(entry: TrackEntry, fallback: list[str]) -> list[str]:
     return artists or fallback
 
 
-def _display_artist(entry: TrackEntry) -> str:
-    """Artist folder name from the album artists (falling back to the track artists).
-
-    Multiple artists are joined with ``" / "`` (e.g. ``"Alice / Bob"``); a single
-    artist is used as-is.
-    """
-    artists = _album_artist_list(entry, _artist_list(entry))
-    return naming.display_artist(artists)
-
-
 def _tag_values(entry: TrackEntry) -> dict[str, Any]:
-    """Map a resolved track onto simple Navidrome tag names (see mappings.yaml)."""
+    """Map a resolved track onto simple Navidrome tag names."""
     artist_list = _artist_list(entry)
     album_artist_list = _album_artist_list(entry, artist_list)
     values: dict[str, Any] = {
@@ -157,30 +147,6 @@ def _tag_and_embed(path: Path, values: dict[str, Any], cover: Path | None) -> bo
         tag.save()
     except Exception as exc:
         logger.warning("Could not write tags to %s: %s", path, exc)
-        return False
-    return True
-
-
-def _write_tags(path: Path, values: dict[str, Any]) -> bool:
-    """Write Navidrome-compatible tags into an audio file (MP4 / m4a)."""
-    return _tag_and_embed(path, values, None)
-
-
-def _embed_cover(path: Path, cover: Path | None) -> bool:
-    """Embed album art (square) into an MP4 / m4a file. Returns True on success."""
-    if not cover or not cover.is_file():
-        return False
-    data = _cover_png(cover)
-    if data is None:
-        return False
-    tag = _open_mp4(path)
-    if tag is None:
-        return False
-    try:
-        tag.tags["covr"] = [MP4Cover(data, imageformat=MP4Cover.FORMAT_PNG)]
-        tag.save()
-    except Exception as exc:
-        logger.warning("Could not embed cover into %s: %s", path, exc)
         return False
     return True
 

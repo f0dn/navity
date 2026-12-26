@@ -21,10 +21,6 @@ from navity.utils import extract_playlist_id, extract_video_id
 
 logger = logging.getLogger(__name__)
 
-# Backwards-compatible aliases for callers / tests that imported the private helpers.
-_split_album_version = split_album_version
-_normalize_title = normalize_title
-
 
 @dataclass
 class AlbumFetch:
@@ -241,7 +237,6 @@ def _build_entry(
     music_video_of: str | None,
     is_music: bool,
     idx: int,
-    total: int,
     fetched: AlbumFetch,
 ) -> TrackEntry:
     vid = t.videoId
@@ -361,7 +356,6 @@ def phase_resolve(
 
     entries: list[TrackEntry] = []
     processed: set[str] = set()
-    total = len(sources)
 
     for idx, t in enumerate(sources, 1):
         vid = t.videoId
@@ -389,7 +383,6 @@ def phase_resolve(
                     music_video_of,
                     is_music,
                     idx,
-                    total,
                     fetched,
                 )
             )
