@@ -14,7 +14,7 @@ from navity.cache import (
     save_audio_playlist,
     save_song,
 )
-from navity.models import Album, Playlist, SongCredits, SongPlayback, Track
+from navity.models import Album, AlbumRef, Playlist, SongCredits, SongPlayback, Track
 from navity.normalize import normalize
 
 logger = logging.getLogger(__name__)
@@ -183,15 +183,35 @@ class YouTubeMusicService:
             return self.get_song_credits(song_id)
         return self.get_song_by_video_id(song_id)
 
-    def get_song_album(self, video_id: str) -> Album | None:
-        """Resolve the album a song (YouTube ``videoId``) belongs to.
-
-        Walks the artist channel of the song and looks for a release (album, EP or
-        single) whose track list contains the video. Returns ``None`` when no album
-        could be resolved.
-        """
-        if not video_id:
+    def _watch_track(self, video_id: str) -> Track | None:
+        """Return the watch-playlist entry for ``video_id`` (which carries its album)."""
+        try:
+            watch = self.get_watch_playlist(video_id)
+        except Exception as exc:
+            logger.warning("Could not fetch watch playlist for %s: %s", video_id, exc)
             return None
+        tracks = watch.get("tracks") if isinstance(watch, dict) else None
+        if not isinstance(tracks, list):
+            return None
+        for item in tracks:
+            if isinstance(item, dict) and item.get("videoId") == video_id:
+                try:
+                    return Track.model_validate(item)
+                except Exception:
+                    return None
+        return None
+
+    @staticmethod
+    def _album_ref_id(track: Track | None) -> str | None:
+        if track is None:
+            return None
+        album = track.album
+        if isinstance(album, AlbumRef) and album.id:
+            return album.id
+        return None
+
+    def _album_from_artist(self, video_id: str) -> Album | None:
+        """Fallback: scan the artist's top releases for one containing ``video_id``."""
         playback = self.get_song(video_id)
         details = playback.videoDetails if isinstance(playback, SongPlayback) else None
         channel_id = details.channelId if details else None
@@ -211,7 +231,7 @@ class YouTubeMusicService:
                 continue
             for res in section.get("results") or []:
                 browse_id = res.get("browseId") if isinstance(res, dict) else None
-                if not browse_id or browse_id in seen:
+                if not browse_id or not browse_id.startswith("MPRE") or browse_id in seen:
                     continue
                 seen.add(browse_id)
                 try:
@@ -226,6 +246,36 @@ class YouTubeMusicService:
                 if any((t.videoId or "") == video_id for t in album.tracks or []):
                     return album
         return None
+
+    def get_song_album(self, video_id: str) -> Album | None:
+        """Resolve the album a song (YouTube ``videoId``) belongs to.
+
+        The watch playlist entry for a song carries an exact album reference, which is
+        much more reliable than scanning the artist's top releases (deep-catalog albums
+        are often not listed there). Music videos have no album on their watch entry,
+        so their related audio track is resolved first. The artist-release scan remains
+        as a fallback when the watch playlist has no usable album reference.
+        """
+        if not video_id:
+            return None
+
+        track = self._watch_track(video_id)
+        album_id = self._album_ref_id(track)
+        if album_id is None and track is not None and is_music_video(track):
+            omv_artist = track.artists[0].name if track.artists else None
+            related = self.get_music_video_audio(video_id, track.title, omv_artist)
+            if related is not None and related.videoId and related.videoId != video_id:
+                album_id = self._album_ref_id(related)
+                if album_id is None:
+                    album_id = self._album_ref_id(self._watch_track(related.videoId))
+
+        if album_id:
+            try:
+                return self.get_album(album_id)
+            except Exception as exc:
+                logger.warning("Could not fetch album %s for song %s: %s", album_id, video_id, exc)
+
+        return self._album_from_artist(video_id)
 
     # ─── music videos → audio tracks ─────────────────────────────────
 

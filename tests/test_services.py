@@ -22,9 +22,26 @@ def _song_playback(channel_id: str | None) -> SongPlayback:
     )
 
 
-def test_get_song_album_returns_album_containing_the_song() -> None:
-    svc = YouTubeMusicService()
-    album = Album.model_validate(
+def _watch_playlist(
+    video_id: str = "v1",
+    *,
+    album_id: str | None = None,
+    video_id_in_list: str | None = None,
+    video_type: str = "MUSIC_VIDEO_TYPE_ATV",
+) -> dict:
+    track: dict = {
+        "videoId": video_id_in_list if video_id_in_list is not None else video_id,
+        "title": "Song",
+        "videoType": video_type,
+        "artists": [{"name": "Artist"}],
+    }
+    if album_id is not None:
+        track["album"] = {"name": "Album One", "id": album_id}
+    return {"tracks": [track]}
+
+
+def _album_one() -> Album:
+    return Album.model_validate(
         {
             "title": "Album One",
             "type": "Album",
@@ -51,24 +68,105 @@ def test_get_song_album_returns_album_containing_the_song() -> None:
             ],
         }
     )
+
+
+def test_get_song_album_uses_watch_playlist_album_reference() -> None:
+    svc = YouTubeMusicService()
+    album = _album_one()
     with (
-        patch.object(svc, "get_song", return_value=_song_playback("UCjayz")) as mock_song,
+        patch.object(
+            svc,
+            "get_watch_playlist",
+            return_value=_watch_playlist("esom", album_id="MPREb_123"),
+        ) as mock_watch,
+        patch.object(svc, "get_album", return_value=album) as mock_album,
+        patch.object(svc, "get_song") as mock_song,
         patch.object(svc.yt, "get_artist") as mock_artist,
+    ):
+        assert svc.get_song_album("esom") == album
+    mock_watch.assert_called_once_with("esom")
+    mock_album.assert_called_once_with("MPREb_123")
+    # The watch playlist album reference avoids the slow/unreliable artist scan.
+    mock_song.assert_not_called()
+    mock_artist.assert_not_called()
+
+
+def test_get_song_album_only_accepts_the_requested_watch_track() -> None:
+    svc = YouTubeMusicService()
+    album = _album_one()
+    watch = {
+        "tracks": [
+            {"videoId": "other", "album": {"name": "Wrong", "id": "MPREb_wrong"}},
+            {
+                "videoId": "esom",
+                "title": "Empire State of Mind",
+                "videoType": "MUSIC_VIDEO_TYPE_ATV",
+                "album": {"name": "Album One", "id": "MPREb_123"},
+            },
+        ]
+    }
+    with (
+        patch.object(svc, "get_watch_playlist", return_value=watch),
         patch.object(svc, "get_album", return_value=album) as mock_album,
     ):
-        mock_artist.return_value = {
-            "albums": {"results": [{"browseId": "MPREb_123", "title": "Album One"}]}
-        }
         assert svc.get_song_album("esom") == album
-    mock_song.assert_called_once_with("esom")
-    mock_artist.assert_called_once_with("UCjayz")
-    mock_album.assert_called_once()
+    mock_album.assert_called_once_with("MPREb_123")
+
+
+def test_get_song_album_resolves_music_video_to_audio_track_album() -> None:
+    svc = YouTubeMusicService()
+    album = _album_one()
+    related = Track.model_validate(
+        {
+            "videoId": "atv1",
+            "title": "Song",
+            "videoType": "MUSIC_VIDEO_TYPE_ATV",
+            "album": {"name": "Album One", "id": "MPREb_123"},
+        }
+    )
+    with (
+        patch.object(
+            svc,
+            "get_watch_playlist",
+            return_value=_watch_playlist("omv1", video_type="MUSIC_VIDEO_TYPE_OMV"),
+        ) as mock_watch,
+        patch.object(svc, "get_music_video_audio", return_value=related) as mock_related,
+        patch.object(svc, "get_album", return_value=album) as mock_album,
+    ):
+        assert svc.get_song_album("omv1") == album
+    mock_watch.assert_called_once_with("omv1")
+    mock_related.assert_called_once_with("omv1", "Song", "Artist")
+    mock_album.assert_called_once_with("MPREb_123")
+
+
+def test_get_song_album_looks_up_watch_album_for_resolved_audio_track() -> None:
+    svc = YouTubeMusicService()
+    album = _album_one()
+    related = Track.model_validate(
+        {"videoId": "atv1", "title": "Song", "videoType": "MUSIC_VIDEO_TYPE_ATV"}
+    )
+    watch_by_id = {
+        "omv1": _watch_playlist("omv1", video_type="MUSIC_VIDEO_TYPE_OMV"),
+        "atv1": _watch_playlist("atv1", album_id="MPREb_123"),
+    }
+    with (
+        patch.object(
+            svc, "get_watch_playlist", side_effect=lambda vid: watch_by_id[vid]
+        ) as mock_watch,
+        patch.object(svc, "get_music_video_audio", return_value=related),
+        patch.object(svc, "get_album", return_value=album) as mock_album,
+    ):
+        assert svc.get_song_album("omv1") == album
+    assert [c.args for c in mock_watch.call_args_list] == [("omv1",), ("atv1",)]
+    mock_album.assert_called_once_with("MPREb_123")
 
 
 def test_get_song_album_returns_none_when_no_album_matches() -> None:
     svc = YouTubeMusicService()
     with (
+        patch.object(svc, "get_watch_playlist", return_value={"tracks": []}),
         patch.object(svc, "get_song", return_value=_song_playback("UCjayz")),
+        patch("navity.services.time.sleep"),
         patch.object(svc.yt, "get_artist") as mock_artist,
         patch.object(svc, "get_album", return_value=None),
     ):
@@ -76,7 +174,7 @@ def test_get_song_album_returns_none_when_no_album_matches() -> None:
         assert svc.get_song_album("unknown") is None
 
 
-def test_get_song_album_searches_singles_section() -> None:
+def test_get_song_album_searches_singles_section_fallback() -> None:
     svc = YouTubeMusicService()
     album = Album.model_validate(
         {
@@ -86,7 +184,9 @@ def test_get_song_album_searches_singles_section() -> None:
         }
     )
     with (
+        patch.object(svc, "get_watch_playlist", return_value={"tracks": []}),
         patch.object(svc, "get_song", return_value=_song_playback("UCjayz")),
+        patch("navity.services.time.sleep"),
         patch.object(svc.yt, "get_artist") as mock_artist,
         patch.object(svc, "get_album", return_value=album) as mock_album,
     ):
@@ -96,6 +196,55 @@ def test_get_song_album_searches_singles_section() -> None:
         }
         assert svc.get_song_album("sv1") == album
     mock_album.assert_called_once_with("MPREb_single")
+
+
+def test_get_song_album_falls_back_to_artist_when_watch_playlist_fails() -> None:
+    svc = YouTubeMusicService()
+    album = _album_one()
+    with (
+        patch.object(svc, "get_watch_playlist", side_effect=RuntimeError("watch down")),
+        patch.object(svc, "get_song", return_value=_song_playback("UCjayz")),
+        patch("navity.services.time.sleep"),
+        patch.object(svc.yt, "get_artist") as mock_artist,
+        patch.object(svc, "get_album", return_value=album) as mock_album,
+    ):
+        mock_artist.return_value = {
+            "albums": {"results": [{"browseId": "MPREb_123"}]},
+        }
+        assert svc.get_song_album("esom") == album
+    mock_album.assert_called_once_with("MPREb_123")
+
+
+def test_get_song_album_falls_back_when_album_fetch_fails() -> None:
+    svc = YouTubeMusicService()
+    album = Album.model_validate(
+        {"id": "MPREb_fallback", "title": "Fallback", "tracks": [{"videoId": "v1"}]}
+    )
+
+    def get_album(album_id):
+        if album_id == "MPREb_broken":
+            raise RuntimeError("album boom")
+        return album
+
+    with (
+        patch.object(
+            svc,
+            "get_watch_playlist",
+            return_value=_watch_playlist("v1", album_id="MPREb_broken"),
+        ),
+        patch.object(svc, "get_song", return_value=_song_playback("UC1")),
+        patch("navity.services.time.sleep"),
+        patch.object(svc.yt, "get_artist") as mock_artist,
+        patch.object(svc, "get_album", side_effect=get_album) as mock_album,
+    ):
+        mock_artist.return_value = {
+            "albums": {"results": [{"browseId": "MPREb_fallback"}]},
+        }
+        assert svc.get_song_album("v1") == album
+    assert [c.args[0] for c in mock_album.call_args_list] == [
+        "MPREb_broken",
+        "MPREb_fallback",
+    ]
 
 
 def test_get_album_audio_tracks_falls_back_to_album_tracks() -> None:
@@ -292,24 +441,44 @@ def test_get_song_dispatches_credits_and_playback(tmp_path, monkeypatch) -> None
 def test_get_song_album_no_video_or_channel() -> None:
     svc = YouTubeMusicService()
     assert svc.get_song_album("") is None
-    with patch.object(svc, "get_song", return_value=_song_playback(None)):
+    with (
+        patch.object(svc, "get_watch_playlist", return_value={"tracks": []}),
+        patch.object(svc, "get_song", return_value=_song_playback(None)),
+    ):
         assert svc.get_song_album("v1") is None
 
 
 def test_get_song_album_handles_artist_lookup_failures() -> None:
     svc = YouTubeMusicService()
     with (
+        patch.object(svc, "get_watch_playlist", return_value={"tracks": []}),
         patch.object(svc, "get_song", return_value=_song_playback("UC1")),
         patch("navity.services.time.sleep"),
         patch.object(svc.yt, "get_artist", side_effect=RuntimeError("boom")),
     ):
         assert svc.get_song_album("v1") is None
     with (
+        patch.object(svc, "get_watch_playlist", return_value={"tracks": []}),
         patch.object(svc, "get_song", return_value=_song_playback("UC1")),
         patch("navity.services.time.sleep"),
         patch.object(svc.yt, "get_artist", return_value=["not", "a", "dict"]),
     ):
         assert svc.get_song_album("v1") is None
+
+
+def test_get_song_album_handles_malformed_watch_track() -> None:
+    svc = YouTubeMusicService()
+    with patch.object(
+        svc,
+        "get_watch_playlist",
+        return_value={
+            "tracks": [{"videoId": "v1", "album": {"id": "MPREb_123"}, "artists": "bad"}]
+        },
+    ):
+        with (
+            patch.object(svc, "get_song", return_value=_song_playback(None)),
+        ):
+            assert svc.get_song_album("v1") is None
 
 
 def test_get_song_album_dedupes_and_skips_broken_albums() -> None:
@@ -322,6 +491,7 @@ def test_get_song_album_dedupes_and_skips_broken_albums() -> None:
                 {"browseId": "MPREb_1"},
                 {"browseId": "MPREb_2"},
                 "bad",
+                {"browseId": "UCnotAnAlbum"},
             ]
         },
         "singles": {"results": [{"browseId": "MPREb_1"}]},
@@ -333,6 +503,7 @@ def test_get_song_album_dedupes_and_skips_broken_albums() -> None:
         return album
 
     with (
+        patch.object(svc, "get_watch_playlist", return_value={"tracks": []}),
         patch.object(svc, "get_song", return_value=_song_playback("UC1")),
         patch("navity.services.time.sleep"),
         patch.object(svc.yt, "get_artist", return_value=artist),
