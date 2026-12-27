@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from navity.config import save_config
+from navity.discovery import DiscoveryResult, LibrarySeed
 from navity.errors import ConfigError, ResolveError, ServiceError
 from navity.queue import QueueStore, acquire_worker_lock, release_worker_lock
 from navity.worker import execute_job, run_worker
@@ -184,3 +185,91 @@ def test_worker_rejects_second_instance(tmp_path) -> None:
 def test_worker_rejects_non_positive_poll_interval(tmp_path) -> None:
     with pytest.raises(Exception, match="poll interval"):
         run_worker(make_store(tmp_path), poll_interval=0)
+
+
+def test_worker_discovers_after_queue_drains_when_enabled(tmp_path, monkeypatch) -> None:
+    from navity.worker import DISCOVERY_INTERVAL_SECONDS
+
+    store = make_store(tmp_path)
+    save_config("/tmp/lib", store.config_path, discover=True)
+    resolution = fake_resolution()
+    calls = []
+
+    def fake_discover(library_path, queue):
+        calls.append(("discover", library_path))
+        job = queue.add_job("https://music.youtube.com/browse/MPREb_NEW")
+        return DiscoveryResult(seed=LibrarySeed("MPREb_A", "vid_a", "MPREb_A"), enqueued=[job])
+
+    monkeypatch.setattr("navity.worker.discovery.discover_from_library", fake_discover)
+    monkeypatch.setattr(
+        "navity.worker.resolve.phase_resolve",
+        lambda url, progress=None: calls.append(("resolve", url)) or resolution,
+    )
+    monkeypatch.setattr("navity.worker.download.phase_download", lambda res, progress=None: None)
+    monkeypatch.setattr(
+        "navity.worker.library.phase_library",
+        lambda res, lib, progress=None: calls.append(("library", lib)) or Path(lib),
+    )
+
+    assert DISCOVERY_INTERVAL_SECONDS > 0
+    processed = run_worker(store, once=True)
+
+    assert processed == 1
+    assert calls == [
+        ("discover", "/tmp/lib"),
+        ("resolve", "https://music.youtube.com/browse/MPREb_NEW"),
+        ("library", "/tmp/lib"),
+    ]
+    jobs = store.list_jobs()
+    assert len(jobs) == 1
+    assert jobs[0].status == "completed"
+
+
+def test_worker_does_not_discover_when_disabled(tmp_path, monkeypatch) -> None:
+    store = make_store(tmp_path)
+
+    def fail_discovery(library_path, queue):
+        raise AssertionError("discovery should not run")
+
+    monkeypatch.setattr("navity.worker.discovery.discover_from_library", fail_discovery)
+    assert run_worker(store, once=True) == 0
+
+
+def test_worker_waits_before_repeating_empty_discovery(tmp_path, monkeypatch) -> None:
+    store = make_store(tmp_path)
+    save_config("/tmp/lib", store.config_path, discover=True)
+    calls = []
+
+    def empty_discovery(library_path, queue):
+        calls.append(library_path)
+        return DiscoveryResult()
+
+    class StopLoop(Exception):
+        pass
+
+    waits = 0
+
+    def stop_after_two_waits(fd, timeout):
+        nonlocal waits
+        waits += 1
+        if waits >= 2:
+            raise StopLoop
+
+    monkeypatch.setattr("navity.worker.discovery.discover_from_library", empty_discovery)
+    monkeypatch.setattr("navity.worker.wait_for_wake", stop_after_two_waits)
+
+    with pytest.raises(StopLoop):
+        run_worker(store, once=False, poll_interval=0.01)
+
+    assert calls == ["/tmp/lib"]
+
+
+def test_worker_survives_discovery_error(tmp_path, monkeypatch) -> None:
+    store = make_store(tmp_path)
+    save_config("/tmp/lib", store.config_path, discover=True)
+
+    def broken_discovery(library_path, queue):
+        raise RuntimeError("discovery boom")
+
+    monkeypatch.setattr("navity.worker.discovery.discover_from_library", broken_discovery)
+    assert run_worker(store, once=True) == 0

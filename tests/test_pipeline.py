@@ -173,3 +173,27 @@ def test_cli_service_control_forwards_action() -> None:
     with patch("navity.pipeline.systemd.control_service", return_value=result) as mock:
         run(["service", "status"])
     mock.assert_called_once_with("status", user=True)
+
+
+def test_cli_discover_toggles_setting(isolated_state, capsys) -> None:
+    save_config("/tmp/lib", paths.SERVICE_CONFIG_FILE)
+
+    run(["discover", "on"])
+    assert "Discovery: on" in capsys.readouterr().out
+    assert queue_store.default_store().config_path.exists()
+    from navity.config import load_config
+
+    assert load_config(paths.SERVICE_CONFIG_FILE).discover is True
+
+    run(["discover"])
+    assert "Discovery: on" in capsys.readouterr().out
+
+    run(["discover", "off"])
+    assert "Discovery: off" in capsys.readouterr().out
+    assert load_config(paths.SERVICE_CONFIG_FILE).discover is False
+
+
+def test_cli_discover_requires_configured_library(isolated_state) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        run(["discover", "on"])
+    assert excinfo.value.code == 1

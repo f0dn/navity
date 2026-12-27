@@ -28,4 +28,5 @@ def isolated_state(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "WORKER_LOCK_FILE", tmp_path / "worker.lock")
     monkeypatch.setattr(paths, "WAKE_FIFO", tmp_path / "wake.fifo")
     monkeypatch.setattr(paths, "SERVICE_CONFIG_FILE", tmp_path / "config.json")
+    monkeypatch.setattr(paths, "DISCOVERY_FILE", tmp_path / "discovery.json")
     return tmp_path

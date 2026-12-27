@@ -56,3 +56,29 @@ def test_configured_library_path_prefers_config_over_environment(tmp_path) -> No
         config.configured_library_path(path, environ={"NAVITY_LIBRARY_PATH": "/env/music"})
         == "/srv/config-music"
     )
+
+
+def test_save_config_preserves_and_toggles_discovery(tmp_path) -> None:
+    path = tmp_path / "config.json"
+    config.save_config("/srv/music", path, discover=True)
+    assert config.load_config(path).discover is True
+
+    config.save_config("/srv/other", path)
+    loaded = config.load_config(path)
+    assert loaded.library_path == "/srv/other"
+    assert loaded.discover is True
+
+    updated = config.set_discover(False, path)
+    assert updated.discover is False
+    assert config.load_config(path).discover is False
+
+
+def test_set_discover_requires_existing_config(tmp_path) -> None:
+    with pytest.raises(ConfigError, match="No library path configured"):
+        config.set_discover(True, tmp_path / "missing.json")
+
+
+def test_load_config_defaults_discover_false_for_existing_config(tmp_path) -> None:
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"version": 1, "library_path": "/srv/music"}))
+    assert config.load_config(path).discover is False

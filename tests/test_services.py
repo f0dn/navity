@@ -639,3 +639,26 @@ def test_service_init_creates_ytmusic() -> None:
         svc = YouTubeMusicService()
     mock_yt.assert_called_once_with()
     assert svc.yt is mock_yt.return_value
+
+
+def test_get_related_album_ids_returns_unique_album_refs_in_order() -> None:
+    svc = YouTubeMusicService()
+    watch = {
+        "tracks": [
+            {"videoId": "a", "album": {"name": "One", "id": "MPREb_1"}},
+            {"videoId": "b", "album": {"name": "One", "id": "MPREb_1"}},
+            {"videoId": "c", "album": "album title only"},
+            {"videoId": "d"},
+            {"videoId": "e", "album": {"name": "Two", "id": "MPREb_2"}},
+        ]
+    }
+    with patch.object(svc, "get_watch_playlist", return_value=watch) as mock_watch:
+        assert svc.get_related_album_ids("seed") == ["MPREb_1", "MPREb_2"]
+    mock_watch.assert_called_once_with("seed")
+
+
+def test_get_related_album_ids_handles_empty_input() -> None:
+    svc = YouTubeMusicService()
+    with patch.object(svc, "get_watch_playlist") as mock_watch:
+        assert svc.get_related_album_ids("") == []
+    mock_watch.assert_not_called()

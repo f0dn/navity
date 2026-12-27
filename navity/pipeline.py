@@ -11,6 +11,7 @@ Commands:
     retry JOB_ID...       requeue failed jobs
     run URL               resolve, download and write immediately (foreground, Rich bars)
     worker                foreground worker loop used by the systemd service
+    discover on|off       toggle automatic related-album discovery when idle
     service ACTION        install / control the systemd user (or system) service
 """
 
@@ -119,6 +120,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="show Rich progress bars while processing jobs",
     )
     _add_verbose(worker_parser, suppress_default=True)
+
+    discover = subparsers.add_parser(
+        "discover",
+        help="turn automatic related-album discovery on or off",
+        description=(
+            "When enabled, the worker discovers albums related to the existing library "
+            "whenever its queue drains."
+        ),
+    )
+    discover.add_argument(
+        "state",
+        nargs="?",
+        default="status",
+        choices=["on", "off", "status"],
+        help="enable, disable, or show the current discovery setting",
+    )
+    _add_verbose(discover, suppress_default=True)
 
     service = subparsers.add_parser("service", help="manage the systemd service")
     service.add_argument(
@@ -303,6 +321,19 @@ def run(argv: list[str] | None = None) -> None:
             for job_id in args.job_ids:
                 store.retry_job(job_id)
                 console.print(f"Requeued job {job_id}")
+        elif command == "discover":
+            if args.state == "on":
+                service_config.set_discover(True, store.config_path)
+                store.notify()
+                console.print("Discovery: on")
+            elif args.state == "off":
+                service_config.set_discover(False, store.config_path)
+                store.notify()
+                console.print("Discovery: off")
+            else:
+                config = service_config.load_config(store.config_path)
+                enabled = bool(config and config.discover)
+                console.print(f"Discovery: {'on' if enabled else 'off'}")
         elif command == "run":
             _cmd_run(args, console, err_console)
         elif command == "worker":

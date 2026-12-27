@@ -24,6 +24,7 @@ QUEUE_LOCK_FILE = STATE_ROOT / "queue.lock"
 WORKER_LOCK_FILE = STATE_ROOT / "worker.lock"
 WAKE_FIFO = STATE_ROOT / "wake.fifo"
 SERVICE_CONFIG_FILE = STATE_ROOT / "config.json"
+DISCOVERY_FILE = STATE_ROOT / "discovery.json"
 
 # Pre-platformdirs versions always used the XDG-style location, even on macOS/Windows.
 LEGACY_CACHE_ROOT = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "navity"

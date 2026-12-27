@@ -1,4 +1,4 @@
-"""Persistent service configuration (currently the Navidrome library path)."""
+"""Persistent service configuration (library path and automatic discovery)."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ CONFIG_SCHEMA_VERSION = 1
 class ServiceConfig(BaseModel):
     version: int = CONFIG_SCHEMA_VERSION
     library_path: str = Field(min_length=1)
+    discover: bool = False
 
 
 def _atomic_write_json(path: Path, payload: dict) -> None:
@@ -55,21 +56,49 @@ def load_config(config_path: Path | None = None) -> ServiceConfig | None:
     return config
 
 
-def save_config(
-    library_path: str | Path,
-    config_path: Path | None = None,
-) -> ServiceConfig:
-    """Persist the library path used by the worker and foreground ``run`` command."""
-    library = str(library_path).strip()
-    if not library:
-        raise ConfigError("A library path is required")
-    path = Path(config_path) if config_path is not None else paths.SERVICE_CONFIG_FILE
-    config = ServiceConfig(library_path=library)
+def _save_config_model(config: ServiceConfig, path: Path) -> ServiceConfig:
     try:
         _atomic_write_json(path, config.model_dump(mode="json"))
     except OSError as exc:
         raise ConfigError(f"Could not write service config {path}: {exc}") from exc
     return config
+
+
+def save_config(
+    library_path: str | Path,
+    config_path: Path | None = None,
+    *,
+    discover: bool | None = None,
+) -> ServiceConfig:
+    """Persist the library path used by the worker and foreground ``run`` command.
+
+    When ``discover`` is omitted an existing discovery preference is preserved.
+    """
+    library = str(library_path).strip()
+    if not library:
+        raise ConfigError("A library path is required")
+    path = Path(config_path) if config_path is not None else paths.SERVICE_CONFIG_FILE
+    if discover is None:
+        existing = None
+        try:
+            existing = load_config(path)
+        except ConfigError:
+            existing = None
+        discover = existing.discover if existing is not None else False
+    config = ServiceConfig(library_path=library, discover=bool(discover))
+    return _save_config_model(config, path)
+
+
+def set_discover(enabled: bool, config_path: Path | None = None) -> ServiceConfig:
+    """Turn automatic related-album discovery on/off, preserving the library path."""
+    path = Path(config_path) if config_path is not None else paths.SERVICE_CONFIG_FILE
+    config = load_config(path)
+    if config is None:
+        raise ConfigError(
+            "No library path configured; run `navity service install <library_path>` first"
+        )
+    updated = config.model_copy(update={"discover": bool(enabled)})
+    return _save_config_model(updated, path)
 
 
 def configured_library_path(

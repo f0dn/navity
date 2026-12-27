@@ -227,6 +227,7 @@ class QueueStore:
         wake_path: Path | None = None,
         worker_lock_path: Path | None = None,
         config_path: Path | None = None,
+        discovery_path: Path | None = None,
     ) -> None:
         self.path = Path(path)
         self.lock_path = (
@@ -240,6 +241,11 @@ class QueueStore:
         )
         self.config_path = (
             Path(config_path) if config_path is not None else self.path.parent / "config.json"
+        )
+        self.discovery_path = (
+            Path(discovery_path)
+            if discovery_path is not None
+            else self.path.parent / "discovery.json"
         )
 
     def _lock(self):
@@ -485,4 +491,5 @@ def default_store() -> QueueStore:
         wake_path=paths.WAKE_FIFO,
         worker_lock_path=paths.WORKER_LOCK_FILE,
         config_path=paths.SERVICE_CONFIG_FILE,
+        discovery_path=paths.DISCOVERY_FILE,
     )

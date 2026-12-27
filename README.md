@@ -52,6 +52,7 @@ navity list                          # list jobs (alias: ls; --status, --json)
 navity status [JOB_ID]               # queue/worker summary or one job (--json)
 navity remove <job_id>...            # remove jobs that are not running (alias: rm)
 navity retry <job_id>...             # requeue failed jobs
+navity discover on|off               # toggle automatic related-album discovery
 ```
 
 For example:
@@ -72,7 +73,18 @@ The service runs `navity worker`. It processes jobs one at a time, updates each 
 stage/status/error in the queue, survives restarts (interrupted running jobs are
 recovered and requeued), and refuses to start a second worker. `navity worker --once`
 drains the currently queued jobs and exits; `--progress` shows Rich bars in the
-foreground. Each job goes through the same three stages as before:
+foreground.
+
+When `navity discover on` is set, the worker also discovers related albums whenever the
+queue drains. It scans the tags of the whole library (not only albums that were queued),
+selects library seeds in round-robin order so coverage stays even across all albums, asks
+YouTube Music for albums related to that seed track, skips albums already in the library,
+queue or discovery history, and enqueues up to five new albums. After a pass finds nothing
+new the next seed is tried after a one-hour cooldown. Discovery progress is stored in
+`discovery.json` in the state directory. Toggle it off again with `navity discover off`;
+`navity discover` (or `navity discover status`) shows the current setting.
+
+Each job goes through the same three stages as before:
 
 1. **resolve** — collect the albums of the playlist (or the song's album) and resolve every
    song of every album in full
@@ -85,11 +97,13 @@ foreground. Each job goes through the same three stages as before:
 
 ## Storage
 
-The persistent queue and service config live in the platform state directory for
-`navity` (`$XDG_STATE_HOME/navity` on Linux, via `platformdirs`; override with
-`NAVITY_STATE_DIR`). The queue JSON is guarded by an advisory lock, replaced atomically on
-every change, and a wake FIFO lets `navity add` / `retry` wake an idle worker immediately.
-The service config (`config.json`) stores the configured Navidrome library path.
+The persistent queue, service config and discovery state live in the platform state
+directory for `navity` (`$XDG_STATE_HOME/navity` on Linux, via `platformdirs`; override
+with `NAVITY_STATE_DIR`). The queue JSON is guarded by an advisory lock, replaced
+atomically on every change, and a wake FIFO lets `navity add` / `retry` wake an idle
+worker immediately. The service config (`config.json`) stores the configured Navidrome
+library path and the discovery toggle; `discovery.json` tracks round-robin seed progress
+and already discovered albums.
 
 Audio metadata is cached under the platform cache directory for `navity`
 (`$XDG_CACHE_HOME/navity` on Linux, `~/Library/Caches/navity` on macOS, etc., via

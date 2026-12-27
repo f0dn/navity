@@ -110,6 +110,34 @@ class YouTubeMusicService:
         time.sleep(SPEED)
         return self.yt.get_watch_playlist(videoId=video_id)
 
+    def get_related_album_ids(self, video_id: str) -> list[str]:
+        """Return unique album ids referenced by a song's watch playlist.
+
+        The watch playlist contains the seed song plus YouTube Music's related tracks;
+        each track entry carries its exact album reference. Order is preserved so callers
+        can deterministically bound how many related albums to follow.
+        """
+        if not video_id:
+            return []
+        watch = self.get_watch_playlist(video_id)
+        tracks = watch.get("tracks") if isinstance(watch, dict) else None
+        if not isinstance(tracks, list):
+            return []
+        album_ids: list[str] = []
+        seen: set[str] = set()
+        for item in tracks:
+            if not isinstance(item, dict):
+                continue
+            album = item.get("album")
+            if not isinstance(album, dict):
+                continue
+            album_id = album.get("id")
+            if not isinstance(album_id, str) or not album_id or album_id in seen:
+                continue
+            seen.add(album_id)
+            album_ids.append(album_id)
+        return album_ids
+
     # ─── albums (cached raw responses) ───────────────────────────────
 
     def get_album(self, album_id: str) -> Album:

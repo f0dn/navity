@@ -31,3 +31,7 @@ class ServiceError(NavityError):
 
 class ConfigError(NavityError):
     """The service configuration is missing or invalid."""
+
+
+class DiscoveryError(NavityError):
+    """Related-album discovery state could not be read or written."""
