@@ -75,14 +75,17 @@ recovered and requeued), and refuses to start a second worker. `navity worker --
 drains the currently queued jobs and exits; `--progress` shows Rich bars in the
 foreground.
 
-When `navity discover on` is set, the worker also discovers related albums whenever the
-queue drains. It scans the tags of the whole library (not only albums that were queued),
-selects library seeds in round-robin order so coverage stays even across all albums, asks
-YouTube Music for albums related to that seed track, skips albums already in the library,
-queue or discovery history, and enqueues up to five new albums. After a pass finds nothing
-new the next seed is tried after a one-hour cooldown. Discovery progress is stored in
-`discovery.json` in the state directory. Toggle it off again with `navity discover off`;
-`navity discover` (or `navity discover status`) shows the current setting.
+When `navity discover on` is set, the worker continuously discovers related albums
+whenever the queue drains: it scans the tags of the whole library (not only albums that
+were queued), selects library seeds in round-robin order so coverage stays even across all
+albums, asks YouTube Music for albums related to that seed track, skips albums already in
+the library, queue or discovery history, and enqueues up to five new albums through the
+normal queue. Discovered albums can therefore be listed, inspected, retried and removed
+with the same queue commands as any other job. Continuous passes keep trying the next
+library seed at the worker poll interval while idle, and process discovered albums as they
+are enqueued. Discovery progress is stored in `discovery.json` in the state directory.
+Toggle it off again with `navity discover off`; `navity discover` (or
+`navity discover status`) shows the current setting.
 
 Each job goes through the same three stages as before:
 

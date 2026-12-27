@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import os
-import time
 
 from rich.console import Console
 
@@ -24,9 +23,6 @@ from navity.queue import (
 )
 
 logger = logging.getLogger(__name__)
-
-# After a discovery pass finds nothing new, try the next library seed after this delay.
-DISCOVERY_INTERVAL_SECONDS = 60 * 60
 
 
 def execute_job(
@@ -94,17 +90,11 @@ def run_worker(
         # Fail fast when the service has no library configured; the config is also
         # re-read for each job so re-running `navity service install` updates the target.
         configured_library_path(queue.config_path)
-        discovery_due = True
         discovery_ran_in_once = False
-        discover_enabled = False
-        next_discovery_at = 0.0
         while True:
             service_config = load_config(queue.config_path)
             library_path = configured_library_path(queue.config_path)
-            now_enabled = bool(service_config and service_config.discover)
-            if now_enabled and not discover_enabled:
-                discovery_due = True
-            discover_enabled = now_enabled
+            discover_enabled = bool(service_config and service_config.discover)
 
             job = queue.claim_next_job()
             if job is not None:
@@ -116,11 +106,9 @@ def run_worker(
                         execute_job(job, queue, tracker, library_path=library_path)
                 else:
                     execute_job(job, queue, None, library_path=library_path)
-                # Re-check discovery once the queue has drained after this job.
-                discovery_due = True
                 continue
 
-            if discover_enabled and discovery_due and not (once and discovery_ran_in_once):
+            if discover_enabled and not (once and discovery_ran_in_once):
                 if once:
                     discovery_ran_in_once = True
                 try:
@@ -129,21 +117,12 @@ def run_worker(
                     logger.warning("Discovery failed: %s", exc)
                     result = None
                 if result is not None and result.enqueued:
-                    discovery_due = True
+                    # Process the newly discovered albums through the normal queue.
                     continue
-                discovery_due = False
-                next_discovery_at = time.monotonic() + DISCOVERY_INTERVAL_SECONDS
-            elif (
-                discover_enabled
-                and not discovery_due
-                and not once
-                and time.monotonic() >= next_discovery_at
-            ):
-                discovery_due = True
-                continue
 
             if once:
                 break
+            # Idle: wait for new queue work, then try the next discovery seed.
             wait_for_wake(wake_fd, poll_interval)
     finally:
         if wake_fd is not None:

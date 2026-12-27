@@ -188,8 +188,6 @@ def test_worker_rejects_non_positive_poll_interval(tmp_path) -> None:
 
 
 def test_worker_discovers_after_queue_drains_when_enabled(tmp_path, monkeypatch) -> None:
-    from navity.worker import DISCOVERY_INTERVAL_SECONDS
-
     store = make_store(tmp_path)
     save_config("/tmp/lib", store.config_path, discover=True)
     resolution = fake_resolution()
@@ -211,7 +209,6 @@ def test_worker_discovers_after_queue_drains_when_enabled(tmp_path, monkeypatch)
         lambda res, lib, progress=None: calls.append(("library", lib)) or Path(lib),
     )
 
-    assert DISCOVERY_INTERVAL_SECONDS > 0
     processed = run_worker(store, once=True)
 
     assert processed == 1
@@ -235,7 +232,7 @@ def test_worker_does_not_discover_when_disabled(tmp_path, monkeypatch) -> None:
     assert run_worker(store, once=True) == 0
 
 
-def test_worker_waits_before_repeating_empty_discovery(tmp_path, monkeypatch) -> None:
+def test_worker_continuously_discovers_when_queue_is_drained(tmp_path, monkeypatch) -> None:
     store = make_store(tmp_path)
     save_config("/tmp/lib", store.config_path, discover=True)
     calls = []
@@ -261,7 +258,8 @@ def test_worker_waits_before_repeating_empty_discovery(tmp_path, monkeypatch) ->
     with pytest.raises(StopLoop):
         run_worker(store, once=False, poll_interval=0.01)
 
-    assert calls == ["/tmp/lib"]
+    # Every idle pass tries the next seed without waiting for a cooldown.
+    assert calls == ["/tmp/lib", "/tmp/lib"]
 
 
 def test_worker_survives_discovery_error(tmp_path, monkeypatch) -> None:
